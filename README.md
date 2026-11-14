@@ -10,6 +10,20 @@ A Windows mod manager for **SPT (Single Player Tarkov)** with built-in browsing 
 - Problem check: missing dependencies, broken asset bundles, wrong folder layout, mods that crashed (from the logs)
 - Config editor for BepInEx `.cfg` and JSON settings files, support package, themes, self-update from GitHub releases
 
+## Screenshots
+
+**Browse sp-mod.com** – install, update and see dependencies right on the card
+![Browse](docs/browse.png)
+
+**Installed mods** – enable/disable, problem check, client/server folders, profiles
+![Installed](docs/installed.png)
+
+**Config editor** – BepInEx settings as a form, JSON as text, with backups
+![Config editor](docs/config-editor.png)
+
+**Settings** – game folder, themes, display size, backups
+![Settings](docs/settings.png)
+
 ## Download
 
 Get `ModStash-x.y.z.zip` from **[Releases](../../releases/latest)**, unzip it anywhere (ideally into your SPT folder) and run `ModStash.exe`.

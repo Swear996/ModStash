@@ -74,7 +74,7 @@ namespace SptModManager.Core
     /// </summary>
     public class UiServer : IDisposable
     {
-        public const string AppVersion = "3.1.8";
+        public const string AppVersion = "3.2.0";
         private readonly HttpListener _http = new HttpListener();
         private readonly SpModApi _api;
         private readonly Settings _settings;

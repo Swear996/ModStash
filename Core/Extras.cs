@@ -16,7 +16,7 @@ namespace SptModManager.Core
     public static class SelfUpdate
     {
         /// <summary>"owner/repo" on GitHub. Empty = no update check. Settings.UpdateRepo overrides it.</summary>
-        public const string DefaultRepo = "";
+        public const string DefaultRepo = "Swear996/ModStash";
 
         /// <summary>The ModStash page on SPT Forge (sp-mod.com). Empty = not published yet.</summary>
         public const string ForgePage = "";

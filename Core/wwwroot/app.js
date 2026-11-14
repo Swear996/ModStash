@@ -1228,8 +1228,8 @@ function renderApp(a) {
   $("#appUpdStatus").textContent = !a.configured ? "Update source not set up yet." : av ? `Version ${av.version} is available.` : a.checked ? `Up to date (checked ${new Date(a.checked).toLocaleTimeString()}).` : "";
   $("#appCheck").disabled = !a.configured;
   for (const [id, url, what] of [["#lnkGithub", a.github, "GitHub"], ["#lnkForge", a.forge, "SPT Forge"]]) {
-    const b = $(id); b.disabled = !url; b.dataset.url = url || "";
-    if (!url) b.title = `The ${what} link is added with the first public release.`;
+    const b = $(id); b.dataset.url = url || "";
+    b.hidden = !url;   // only shown when there is a page to open
   }
   if (av && !S.appNotified) { S.appNotified = true; toast(`ModStash ${av.version} is available – click to update`, "", openAppUpdate); }
 }
