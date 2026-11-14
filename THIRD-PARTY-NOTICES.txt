@@ -1,0 +1,26 @@
+ModStash includes or uses the following third-party components.
+
+SharpCompress - https://github.com/adamhathcock/sharpcompress
+  Copyright (c) 2014 Adam Hathcock. Licensed under the MIT License.
+
+Microsoft Edge WebView2 SDK (Microsoft.Web.WebView2) - https://aka.ms/webview2
+  Copyright (c) Microsoft Corporation. Used under the Microsoft WebView2 SDK license
+  (redistribution of the SDK loader permitted). The WebView2 Runtime is part of Windows.
+
+.NET Windows Forms (runs on the separately installed .NET 10 Desktop Runtime) - https://github.com/dotnet
+  Copyright (c) .NET Foundation and Contributors. Licensed under the MIT License.
+
+Mod data, images and downloads come from sp-mod.com (SPT Forge public API) and belong
+to their respective authors. ModStash is not affiliated with SPT, Battlestate Games or
+sp-mod.com.
+
+MIT License text (applies to SharpCompress and .NET):
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this
+software and associated documentation files (the "Software"), to deal in the Software
+without restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to the following
+conditions: The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.

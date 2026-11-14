@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ModStash – Mod Manager for SPT</title>
+<link rel="stylesheet" href="app.css">
+<script>try { const v = JSON.parse(localStorage.getItem("modstash.themeVars") || "{}"); for (const k in v) document.documentElement.style.setProperty(k, v[k]); } catch (e) { }</script>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand">
+      <div class="logo"><svg class="mark" viewBox="0 0 512 512" aria-hidden="true"><path style="stroke:var(--accent)" d="M40 150V40h110 M362 40h110v110 M472 362v110h-110 M150 472h-110v-110" fill="none" stroke-width="38" stroke-linecap="square"/><path style="fill:var(--text)" d="M167.6 331.7L99.7 186.9L99.7 180.3L140.1 180.3L203.5 315L196.2 331.7L167.6 331.7M224 331.7L224 268.1L223.1 268.1L208.3 303.7L189.4 263.3L224 180.3L265.8 180.3L265.8 331.7L224 331.7M99.7 331.7L99.7 208.7L140.1 294.9L140.1 331.7L99.7 331.7M404.6 215.1Q397.4 214.2 379.1 212.7Q369 212.2 362.8 212.2Q354.9 212.2 347.9 212.7L347.9 178.6L353.4 178.6Q371.4 178.6 390.8 181Q396.9 181.9 404.6 183.4L404.6 215.1M368.3 333.2L368.3 287Q368.3 282.4 367.7 280.3Q367 278.2 365.5 277.4Q363.9 276.7 360.2 276.2L333.1 272.9Q309.2 270.3 300.8 257.3Q297.1 251.8 295.7 243.9Q294.4 236 294.4 224.5Q294.4 200.1 307 189.3Q317.1 180.5 338.6 179L338.6 223.2Q338.6 226.1 338.9 228.1Q339.1 230 339.7 231.1Q340.4 232.5 341.9 233Q343.5 233.6 346.6 233.8L376.9 237.5Q386.4 238.8 392.3 240.8Q398.3 242.8 402.4 247Q412.3 257.3 412.3 283.7Q412.3 311.7 400 322.9Q394.5 327.9 386.7 330.3Q378.9 332.6 368.3 333.2M356.7 333.4Q334.7 333.4 315.8 331.5Q304.5 330.4 298.8 329.3L298.8 297.1Q311.8 298.2 328.5 299.3Q339.1 299.8 343.5 299.8Q355.4 299.8 359.1 299.1L359.1 333.4"/></svg></div>
+      <div class="brand-txt"><div class="brand-name"><svg class="wordmark" viewBox="6.5 30.4 562.1 70.4" aria-label="ModStash"><path style="fill:var(--text)" d="M37.4 100L6.5 34.2L6.5 31.2L24.9 31.2L53.7 92.4L50.4 100L37.4 100M63 100L63 71.1L62.6 71.1L55.9 87.3L47.3 68.9L63 31.2L82 31.2L82 100L63 100M6.5 100L6.5 44.1L24.9 83.3L24.9 100L6.5 100M137.2 100.4L137.2 65.6Q137.2 56.9 137.1 54.2Q136.9 50.1 136 48.3Q135.1 46.4 133.1 46Q131.1 45.7 127.4 45.7Q123.1 45.7 121.8 46.1L121.8 30.5Q122.7 30.4 124.5 30.4L127.4 30.4Q138.6 30.4 144.8 32.1Q150.9 33.9 153.7 37.9Q156.3 41.6 156.9 47.6Q157.6 53.6 157.6 65.6Q157.6 76.1 157.2 81.8Q156.7 87.4 154.9 91.1Q152.9 95.3 148.8 97.5Q144.6 99.7 137.2 100.4M127.4 100.8Q112.8 100.8 106.4 97.6Q103.1 96 101.2 93.3Q99.3 90.6 98.4 86.6Q97.6 83.1 97.4 78.5Q97.2 74 97.2 65.6Q97.2 55.1 97.7 49.5Q98.1 43.9 99.9 40.1Q101.9 36 106 33.8Q110.1 31.6 117.6 30.8L117.6 65.6Q117.6 71.5 117.8 76.9Q118 81 118.8 82.9Q119.7 84.8 121.7 85.1Q123.4 85.5 127.4 85.5Q131.5 85.5 133 85.2L133 100.7Q132.1 100.8 130.3 100.8L127.4 100.8M172.8 100L172.8 31.2L192.8 31.2L192.8 100L172.8 100M197 100L197 84.7L197.8 84.7Q202.7 84.7 204.8 84.3Q206.8 83.8 207.8 82.1Q208.9 80.3 209 76.4Q209.2 71.4 209.2 65.6Q209.2 59.9 209 54.7Q208.8 50.8 207.8 49Q206.7 47.2 204.4 46.8Q202.1 46.5 197.8 46.5L197 46.5L197 31.2L197.8 31.2Q205.8 31.2 211.2 31.9Q216.5 32.6 220 34.1Q223.4 35.6 225.4 38.2Q227.4 40.8 228.3 44.7Q229.1 48.2 229.4 52.9Q229.6 57.7 229.6 65.6Q229.6 73.6 229.4 78.3Q229.1 83 228.3 86.5Q227.4 90.4 225.4 93Q223.4 95.6 220 97.1Q216.5 98.6 211.2 99.3Q205.8 100 197.8 100L197 100M292.2 47Q288.9 46.6 280.6 45.9Q276 45.7 273.2 45.7Q269.6 45.7 266.4 45.9L266.4 30.4L268.9 30.4Q277.1 30.4 285.9 31.5Q288.7 31.9 292.2 32.6L292.2 47M275.7 100.7L275.7 79.7Q275.7 77.6 275.4 76.7Q275.1 75.7 274.4 75.3Q273.7 75 272 74.8L259.7 73.3Q248.8 72.1 245 66.2Q243.3 63.7 242.7 60.1Q242.1 56.5 242.1 51.3Q242.1 40.2 247.8 35.3Q252.4 31.3 262.2 30.6L262.2 50.7Q262.2 52 262.3 52.9Q262.4 53.8 262.7 54.3Q263 54.9 263.7 55.1Q264.4 55.4 265.8 55.5L279.6 57.2Q283.9 57.8 286.6 58.7Q289.3 59.6 291.2 61.5Q295.7 66.2 295.7 78.2Q295.7 90.9 290.1 96Q287.6 98.3 284.1 99.3Q280.5 100.4 275.7 100.7M270.4 100.8Q260.4 100.8 251.8 99.9Q246.7 99.4 244.1 98.9L244.1 84.3Q250 84.8 257.6 85.3Q262.4 85.5 264.4 85.5Q269.8 85.5 271.5 85.2L271.5 100.8L270.4 100.8M304.4 47.2L304.4 31.2L360.7 31.2L360.7 47.2L304.4 47.2M322.5 100L322.5 51.2L342.5 51.2L342.5 100L322.5 100M365.8 100L387.7 31.2L389.4 31.2L397.3 58.6L385.8 100L365.8 100M413.7 100L410.2 87.8L393.5 87.8L397.7 72.4L405.7 72.4L393.9 31.2L412.2 31.2L434.1 100L413.7 100M492.2 47Q488.9 46.6 480.6 45.9Q476 45.7 473.2 45.7Q469.6 45.7 466.4 45.9L466.4 30.4L468.9 30.4Q477.1 30.4 485.9 31.5Q488.7 31.9 492.2 32.6L492.2 47M475.7 100.7L475.7 79.7Q475.7 77.6 475.4 76.7Q475.1 75.7 474.4 75.3Q473.7 75 472 74.8L459.7 73.3Q448.8 72.1 445 66.2Q443.3 63.7 442.7 60.1Q442.1 56.5 442.1 51.3Q442.1 40.2 447.8 35.3Q452.4 31.3 462.2 30.6L462.2 50.7Q462.2 52 462.3 52.9Q462.4 53.8 462.7 54.3Q463 54.9 463.7 55.1Q464.4 55.4 465.8 55.5L479.6 57.2Q483.9 57.8 486.6 58.7Q489.3 59.6 491.2 61.5Q495.7 66.2 495.7 78.2Q495.7 90.9 490.1 96Q487.6 98.3 484.1 99.3Q480.5 100.4 475.7 100.7M470.4 100.8Q460.4 100.8 451.8 99.9Q446.7 99.4 444.1 98.9L444.1 84.3Q450 84.8 457.6 85.3Q462.4 85.5 464.4 85.5Q469.8 85.5 471.5 85.2L471.5 100.8L470.4 100.8M510 100L510 31.2L530 31.2L530 100L510 100M548.6 100L548.6 73.5L534.2 73.5L534.2 57.5L548.6 57.5L548.6 31.2L568.6 31.2L568.6 100"/></svg></div><div class="brand-sub">Mod Manager for SPT <span id="appVersion"></span></div></div>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="browse" class="active">Browse</button>
+      <button data-tab="addons">Addons</button>
+      <button data-tab="installed">Installed <span class="count" id="instCount">0</span><span class="count upd" id="updBadge" hidden title="Updates available">0</span></button>
+      <button data-tab="history">History</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+    <span class="grow"></span>
+    <button class="app-upd" id="appUpdBtn" hidden title="A new version of ModStash is available"></button>
+    <span class="run-pill" id="runPill">●</span>
+    <button class="btn btn-go" id="btnLaunch"><i data-i="play"></i>PLAY SPT</button>
+    <div class="winbtns" id="winBtns" hidden>
+      <button class="wb" data-win="min" title="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6.5h8" stroke="currentColor" stroke-width="1.3"/></svg></button>
+      <button class="wb" data-win="max" title="Maximize" id="wbMax"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button class="wb close" data-win="close" title="Close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.3"/></svg></button>
+    </div>
+  </header>
+  <div class="setup" id="setupBanner" hidden>
+    <b>Welcome to ModStash.</b><span class="muted">Pick your SPT game folder (the one with EscapeFromTarkov.exe) to get started.</span>
+    <span class="grow"></span><button class="btn btn-accent" data-setdir><i data-i="folder"></i>Choose game folder …</button>
+  </div>
+
+  <main>
+    <div class="boot" id="boot">
+      <div class="spin"></div>
+      <div class="boot-txt"><b id="bootT">Starting ModStash …</b><span class="muted" id="bootS">This only takes a moment.</span></div>
+      <div class="boot-steps" id="bootSteps"><span data-st="game">Game folder</span><span data-st="installed">Installed mods</span><span data-st="browse">sp-mod.com</span></div>
+    </div>
+    <!-- ============ BROWSE ============ -->
+    <section class="page" id="page-browse">
+      <div class="panel toolbar">
+        <div class="row">
+          <div class="search"><i data-i="search"></i><input id="bQuery" placeholder="Search mods …"></div>
+          <button class="btn" id="bClear">Clear</button>
+          <button class="btn" id="bRefresh"><i data-i="refresh"></i>Refresh</button>
+          <span class="muted" id="bShowing"></span>
+          <span class="grow"></span>
+        </div>
+        <div class="row">
+          <select id="bSpt"></select>
+          <select id="bCat"><option value="0">All Categories</option></select>
+          <select id="bSort">
+            <option value="-downloads">Most Downloaded</option>
+            <option value="-updated_at">Recently Updated</option>
+            <option value="-created_at">Newest</option>
+            <option value="name">Name A–Z</option>
+          </select>
+          <select id="bPer"><option>20</option><option>40</option><option>60</option></select>
+          <label class="check"><input type="checkbox" id="bHideInst"><span>Hide Installed</span></label>
+          <label class="check"><input type="checkbox" id="bFika"><span>Fika only</span></label>
+          <label class="check"><input type="checkbox" id="bFav"><span><i data-i="heart"></i>Favorites (<b id="favCount">0</b>)</span></label>
+          <span class="grow"></span>
+          <button class="btn" id="bFile"><i data-i="upload"></i>Add from file …</button>
+          <input type="file" id="fileInput" multiple accept=".zip,.7z,.rar,.dll,.tar,.gz" hidden>
+        </div>
+        <div class="row">
+          <label class="csize" title="Card size"><i data-i="cards"></i><input type="range" class="cardSize" min="340" max="780" step="20"></label>
+          <div class="seg" id="bView" title="Card or compact list view">
+            <button data-view="cards" class="on" title="Cards"><i data-i="cards"></i></button>
+            <button data-view="list" title="Compact list"><i data-i="list"></i></button>
+          </div>
+          <span class="grow"></span>
+          <button class="btn btn-ghost" id="bPrev"><i data-i="left"></i>Prev</button>
+          <span class="mono muted" id="bPage">Page 1 of 1</span>
+          <button class="btn" id="bNext">Next<i data-i="right"></i></button>
+        </div>
+      </div>
+
+      <div class="grid" id="bGrid"></div>
+      <div class="empty" id="bEmpty" hidden></div>
+    </section>
+
+    <!-- ============ ADDONS ============ -->
+    <section class="page" id="page-addons" hidden>
+      <div class="panel addon-head">
+        <div class="rec-icon big"><i data-i="puzzle"></i></div>
+        <div>
+          <div class="h2">Addon Modules &amp; Presets <span class="chip small" id="aTotal">0 Addons</span></div>
+          <div class="muted">Community configurations, presets and expansions for your SPT mods. The parent mod has to be installed.</div>
+        </div>
+        <span class="grow"></span>
+        <button class="btn" id="aRefresh"><i data-i="refresh"></i>Refresh</button>
+      </div>
+      <div class="row pad">
+        <div class="search wide"><i data-i="search"></i><input id="aQuery" placeholder="Search addons, authors or parent mods …"></div>
+        <label class="muted">Sort:</label>
+        <select id="aSort">
+          <option value="-downloads">Most Downloaded</option>
+          <option value="-updated_at">Recently Updated</option>
+          <option value="-created_at">Newest</option>
+          <option value="name">Name A–Z</option>
+        </select>
+        <select id="aFilter">
+          <option value="all">All Addons</option>
+          <option value="ready">Parent installed</option>
+          <option value="installed">Installed addons</option>
+        </select>
+      </div>
+      <div class="grid addons" id="aGrid"></div>
+      <div class="row center pad">
+        <button class="btn btn-ghost" id="aPrev"><i data-i="left"></i>Prev</button>
+        <span class="mono muted" id="aPage"></span>
+        <button class="btn" id="aNext">Next<i data-i="right"></i></button>
+      </div>
+    </section>
+
+    <!-- ============ INSTALLED ============ -->
+    <section class="page" id="page-installed" hidden>
+      <div class="panel toolbar">
+        <div class="row">
+          <button class="btn prof-btn" id="iProfiles" title="Profiles: switch between mod combinations"><i data-i="layers"></i><span>Profile:</span><b id="profName">none</b><span class="pdot" id="profDot" hidden title="Changed since the profile was saved"></span></button>
+          <span class="sep"></span>
+          <button class="btn" id="iEnableAll"><i data-i="check-circle"></i>Enable All</button>
+          <button class="btn" id="iDisableAll"><i data-i="x-circle"></i>Disable All</button>
+          <span class="sep"></span>
+          <button class="btn" id="iPlugins"><i data-i="folder"></i>Plugins Folder</button>
+          <button class="btn" id="iServer"><i data-i="folder"></i>Server Folder</button>
+          <span class="sep"></span>
+          <button class="btn" id="iRescan" title="Look through BepInEx and user\\mods again (after you changed files by hand)"><i data-i="search"></i>Rescan</button>
+          <button class="btn" id="iCheck"><i data-i="refresh"></i>Check for Updates</button>
+          <button class="btn btn-accent" id="iUpdateAll"><i data-i="up"></i>Update All (0)</button>
+          <button class="btn" id="iExport"><i data-i="download"></i>Export List</button>
+          <span class="grow"></span>
+          <span class="muted" id="iSummary"></span>
+        </div>
+        <div class="row">
+          <div class="search"><i data-i="search"></i><input id="iQuery" placeholder="Search by name, GUID or category …"></div>
+          <button class="btn" id="iClear">Clear</button>
+          <label class="muted">Type:</label>
+          <select id="iType">
+            <option value="">All Types</option><option>Client</option><option>Server</option><option>Client + Server</option><option>Patcher</option>
+          </select>
+          <label class="muted">Sort:</label>
+          <select id="iSort">
+            <option value="installed" selected>Recently installed</option>
+            <option value="installed-old">Oldest installed</option>
+            <option value="name">Name A–Z</option>
+            <option value="updates">Updates first</option>
+            <option value="kind">By type</option>
+            <option value="source">By source</option>
+          </select>
+          <label class="check"><input type="checkbox" id="iUpdFirst"><span>Updates first</span></label>
+          <div class="seg seg-lg" id="iState">
+            <button data-st="all" class="on">All <span class="count" id="cAll">0</span></button>
+            <button data-st="on">Active only <span class="count" id="cOn">0</span></button>
+            <button data-st="off">Disabled only <span class="count" id="cOff">0</span></button>
+            <button data-st="prob">Problems <span class="count prob" id="cProb">0</span></button>
+          </div>
+          <label class="check"><input type="checkbox" id="iHideCore" checked><span>Hide SPT Core</span></label>
+        </div>
+        <div class="row">
+          <label class="csize" title="Card size"><i data-i="cards"></i><input type="range" class="cardSize" min="340" max="780" step="20"></label>
+          <div class="seg" id="iView" title="Card or compact list view">
+            <button data-view="cards" class="on" title="Cards"><i data-i="cards"></i></button>
+            <button data-view="list" title="Compact list"><i data-i="list"></i></button>
+          </div>
+          <div class="toolbar-tools" id="iTools"></div>
+        </div>
+      </div>
+      <div class="grid installed" id="iGrid"></div>
+      <div class="bulk" id="bulkBar" hidden>
+        <b id="bulkN">0 selected</b>
+        <button class="btn btn-sm" id="bAll">Select all shown</button>
+        <span class="sep"></span>
+        <button class="btn btn-sm" id="bOn"><i data-i="check-circle"></i>Enable</button>
+        <button class="btn btn-sm" id="bOff"><i data-i="x-circle"></i>Disable</button>
+        <button class="btn btn-sm btn-accent" id="bUpd"><i data-i="up"></i>Update</button>
+        <button class="btn btn-sm danger" id="bDel"><i data-i="trash"></i>Uninstall</button>
+        <span class="grow"></span>
+        <button class="btn btn-sm" id="selNone" title="Deselect all (Esc)"><i data-i="x"></i>Deselect all</button>
+      </div>
+      <div class="empty" id="iEmpty" hidden></div>
+    </section>
+
+    <!-- ============ HISTORY ============ -->
+    <section class="page" id="page-history" hidden>
+      <div class="panel addon-head">
+        <div class="rec-icon big"><i data-i="undo"></i></div>
+        <div>
+          <div class="h2">History &amp; Undo</div>
+          <div class="muted">Every change is backed up first. "Undo to here" reverts that change and every newer one (newest first).</div>
+        </div>
+        <span class="grow"></span>
+        <button class="btn" id="hBackups"><i data-i="folder"></i>Backups Folder</button>
+        <button class="btn" id="hReload"><i data-i="refresh"></i>Reload</button>
+      </div>
+      <div class="list" id="hList"></div>
+    </section>
+
+    <!-- ============ SETTINGS ============ -->
+    <section class="page" id="page-settings" hidden>
+      <div class="settings">
+        <div class="panel card-pad">
+          <div class="h3">Game</div>
+          <div class="row" style="gap:10px"><input class="path" id="gamePath" readonly placeholder="Folder with EscapeFromTarkov.exe …"><button class="btn btn-accent" id="btnSetDir"><i data-i="folder"></i>Game folder …</button></div>
+          <div class="row" style="gap:10px;margin-top:10px"><span>SPT version</span><input class="spt" id="sptVersion" placeholder="auto" title="Leave empty = detect automatically"><span class="muted" style="font-size:12.5px">Leave empty to detect it automatically.</span></div>
+        </div>
+        <div class="panel card-pad">
+          <div class="h3">Theme</div>
+          <div class="themes" id="themeList"></div>
+          <div class="row" style="gap:10px;margin-top:12px;align-items:center">
+            <span>Accent color</span><input type="color" id="themeAccent" class="color">
+            <button class="btn btn-sm" id="themeAccentReset">Use theme color</button>
+          </div>
+          <div class="row" style="gap:10px;margin-top:8px;align-items:center">
+            <span>Corners</span>
+            <div class="seg" id="themeRadius"><button data-r="">Theme</button><button data-r="sharp">Sharp</button><button data-r="round">Round</button></div>
+          </div>
+        </div>
+        <div class="panel card-pad">
+          <div class="h3">Display</div>
+          <div class="row" style="gap:10px;align-items:center">
+            <span>Size of the window contents</span>
+            <input type="range" id="uiScale" min="50" max="150" step="5" style="width:220px;accent-color:var(--accent)">
+            <b id="uiScaleVal" class="mono" style="min-width:48px">90 %</b>
+          </div>
+          <label class="toggle" style="margin-top:10px"><input type="checkbox" id="uiAuto"><span></span>Match Windows display scaling (DPI) – looks like at 100 % scaling</label>
+          <div class="muted" style="font-size:12.5px;margin-top:6px"><b id="uiDpi"></b> · Also Ctrl + / Ctrl − / Ctrl 0, or Ctrl + mouse wheel</div>
+        </div>
+        <div class="panel card-pad">
+          <div class="h3">Installing</div>
+          <label class="toggle"><input type="checkbox" id="sDeps"><span></span>Install required mods (dependencies) automatically</label>
+          <label class="toggle"><input type="checkbox" id="sKeepCfg"><span></span>Keep my settings files on updates (config folders, config*.json, *.cfg)</label>
+          <label class="toggle"><input type="checkbox" id="sAuto"><span></span>Install without asking (no confirmation before installing)</label>
+          <label class="toggle"><input type="checkbox" id="sKeepDl"><span></span>Keep downloaded archives (SPTModManager\downloads)</label>
+        </div>
+        <div class="panel card-pad">
+          <div class="h3">Backups</div>
+          <label class="toggle"><input type="checkbox" id="sMakeBak"><span></span>Make backups (replaced and removed files are kept, so changes can be undone)</label>
+          <div class="row" id="sBakRow">Keep the last <input type="number" id="sBackups" min="3" max="500" class="num"> changes (older backups are deleted).</div>
+          <div class="row" style="gap:10px;align-items:center"><button class="btn btn-sm danger" id="sDelBak"><i data-i="trash"></i>Delete all backups</button><span class="muted" id="sBakSize" style="font-size:12.5px"></span></div>
+          <div class="muted" style="font-size:12.5px" id="sBakOff" hidden>Without backups, updates and uninstalls can't be undone. Enabling / disabling mods can still be undone (nothing is deleted there).</div>
+        </div>
+        <div class="panel card-pad">
+          <div class="h3">Folders</div>
+          <div class="row wrap">
+            <button class="btn" data-open="game"><i data-i="folder"></i>Game Folder</button>
+            <button class="btn" data-open="plugins"><i data-i="folder"></i>BepInEx\plugins</button>
+            <button class="btn" data-open="config"><i data-i="folder"></i>BepInEx\config</button>
+            <button class="btn" data-open="server"><i data-i="folder"></i>Server Mods</button>
+            <button class="btn" data-open="data"><i data-i="folder"></i>Manager Data</button>
+            <button class="btn" data-open="backups"><i data-i="folder"></i>Backups</button>
+          </div>
+        </div>
+        <div class="panel card-pad">
+          <div class="h3">ModStash</div>
+          <div class="row" style="gap:8px">Version <b class="mono" id="appVer"></b><span class="tag" id="appVariant"></span><span class="muted" id="appUpdStatus" style="font-size:12.5px"></span></div>
+          <label class="toggle"><input type="checkbox" id="sAppUpd"><span></span>Look for new ModStash versions at start</label>
+          <div class="row" style="gap:8px"><button class="btn btn-sm" id="appCheck"><i data-i="refresh"></i>Check now</button><button class="btn btn-sm btn-accent" id="appInstall" hidden></button></div>
+          <div class="h3 small-top">Support</div>
+          <p class="muted" style="margin:0 0 10px;font-size:13px">Something not working? This packs the logs (ModStash, BepInEx, Player.log, SPT server), your mod list and the problem check into one zip you can send along with your question. Your Windows user name is removed from it.</p>
+          <button class="btn" id="sSupport"><i data-i="lifebuoy"></i>Create support package</button>
+          <div class="h3 small-top">Keyboard</div>
+          <div class="keys"><span><kbd>Ctrl</kbd>+<kbd>F</kbd> search</span><span><kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>5</kbd> tabs</span><span><kbd>F5</kbd> refresh / rescan</span><span><kbd>Ctrl</kbd>+<kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd> zoom</span><span><kbd>Ctrl</kbd>+<kbd>S</kbd> save in the config editor</span><span><kbd>Esc</kbd> close / clear selection</span></div>
+        </div>
+        <div class="panel card-pad">
+          <div class="h3">About</div>
+          <div class="row about-links" style="gap:8px;margin-bottom:10px">
+            <button class="btn" id="lnkGithub" title="Source code, releases and bug reports"><svg class="gh" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</button>
+            <button class="btn" id="lnkForge" title="ModStash on SPT Forge: comments, questions, ratings"><i data-i="chat"></i>SPT Forge page</button>
+          </div>
+          <p class="muted">ModStash – Mod Manager for SPT. Downloads mods and addons from <a href="#" data-url="https://sp-mod.com">sp-mod.com</a> (public Forge API) and sorts them in automatically: client parts into <span class="mono">BepInEx\plugins</span>, server parts into your server mods folder (<span class="mono" id="aboutServer"></span>).</p>
+          <p class="muted">In the game folder under <span class="mono">SPTModManager</span>: <span class="mono">state.json</span> (which files belong to which mod), <span class="mono">backups</span>, <span class="mono">disabled</span> (disabled mods).</p>
+          <div class="h3 small-top">Log</div>
+          <pre class="log" id="logBox"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="status">
+    <span class="brand-foot">ModStash</span>
+    <span id="statusText">Ready</span>
+    <span class="grow"></span>
+    <button class="btn queue-btn" id="queueBtn">Queue <span class="count" id="queueCount" hidden>0</span></button>
+    <span class="grow"></span>
+    <div class="bar"><div id="barFill"></div></div>
+  </footer>
+</div>
+
+<!-- queue drawer -->
+<aside class="drawer" id="drawer" hidden>
+  <div class="drawer-head"><div class="h3">Queue</div><span class="dsum" id="drawerSum"></span><span class="grow"></span><button class="btn btn-ghost btn-sm" id="drawerClear" hidden>Clear finished</button><button class="icon-btn" id="drawerClose"><i data-i="x"></i></button></div>
+  <div id="jobList" class="job-list"></div>
+</aside>
+
+<!-- modal -->
+<div class="modal-back" id="modalBack" hidden>
+  <div class="modal" id="modal"></div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+<div class="drop" id="drop" hidden><div><i data-i="upload"></i><div>Drop the mod archive here to install it</div></div></div>
+
+<script src="app.js"></script>
+</body>
+</html>
