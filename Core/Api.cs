@@ -123,7 +123,7 @@ namespace SptModManager.Core
     public partial class SpModApi
     {
         public const string Site = "https://sp-mod.com";
-        private const string Base = Site + "/api/v0";
+        private static readonly string Base = Environment.GetEnvironmentVariable("SPMOD_API") ?? (Site + "/api/v0");
         private readonly HttpClient _http;
         private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
 
@@ -135,17 +135,46 @@ namespace SptModManager.Core
             _http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         }
 
+        // sp-mod.com rate-limits (HTTP 429). All API calls share one gate: at most 3 at a time, and after a 429
+        // everyone waits until the time the server asked for, instead of hammering it and failing.
+        private static readonly SemaphoreSlim Gate = new SemaphoreSlim(3, 3);
+        private static DateTime _pauseUntil = DateTime.MinValue;
+        private static readonly object PauseLock = new object();
+        /// <summary>Set while ModStash is waiting because sp-mod.com asked it to slow down (shown in the UI).</summary>
+        public static string Throttled => DateTime.UtcNow < _pauseUntil ? "sp-mod.com asked us to slow down - waiting a moment ..." : null;
+
+        private static TimeSpan RetryAfter(HttpResponseMessage res, int attempt)
+        {
+            var ra = res.Headers.RetryAfter;
+            TimeSpan wait = ra?.Delta ?? (ra?.Date is DateTimeOffset d ? d - DateTimeOffset.UtcNow : TimeSpan.Zero);
+            if (wait <= TimeSpan.Zero) wait = TimeSpan.FromSeconds(5 * (attempt + 1));
+            if (wait > TimeSpan.FromSeconds(60)) wait = TimeSpan.FromSeconds(60);
+            return wait;
+        }
+
         private async Task<JsonElement> Get(string path, CancellationToken ct)
         {
             Exception last = null;
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 6; attempt++)
             {
+                TimeSpan pause;
+                lock (PauseLock) pause = _pauseUntil - DateTime.UtcNow;
+                if (pause > TimeSpan.Zero) await Task.Delay(pause, ct).ConfigureAwait(false);
+
+                await Gate.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
                     using var req = new HttpRequestMessage(HttpMethod.Get, Base + path);
                     using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     cts.CancelAfter(TimeSpan.FromSeconds(40));
                     using var res = await _http.SendAsync(req, cts.Token).ConfigureAwait(false);
+                    if ((int)res.StatusCode == 429)
+                    {
+                        var wait = RetryAfter(res, attempt);
+                        lock (PauseLock) { var until = DateTime.UtcNow + wait; if (until > _pauseUntil) _pauseUntil = until; }
+                        last = new ApiException($"sp-mod.com is busy (too many requests). Try again in {(int)Math.Ceiling(wait.TotalSeconds)} seconds.");
+                        continue;   // waits at the top of the loop
+                    }
                     string body = await res.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
                     if ((int)res.StatusCode >= 500) { last = new ApiException($"sp-mod.com is not responding ({(int)res.StatusCode})."); await Task.Delay(800 * (attempt + 1), ct); continue; }
                     JsonElement root;
@@ -158,7 +187,9 @@ namespace SptModManager.Core
                 catch (ApiException) { throw; }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception e) { last = e; await Task.Delay(800 * (attempt + 1), ct); }
+                finally { Gate.Release(); }
             }
+            if (last is ApiException ae) throw ae;
             throw new ApiException("Cannot reach sp-mod.com: " + last?.Message, last);
         }
 
