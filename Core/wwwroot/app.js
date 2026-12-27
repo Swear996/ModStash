@@ -1,5 +1,4 @@
 "use strict";
-// ================= basics =================
 const TOKEN = new URLSearchParams(location.search).get("t") || "";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -40,11 +39,27 @@ const ICONS = {
   layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
   chat: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
   sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  cloud: '<path d="M7 18h10.5a4.5 4.5 0 0 0 .6-8.96A6 6 0 0 0 6.4 10.1 4 4 0 0 0 7 18z"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>',
+  sync: '<path d="M20 11a8 8 0 0 0-14.6-4.4L4 8m0-4v4h4M4 13a8 8 0 0 0 14.6 4.4L20 16m0 4v-4h-4"/>',
+  game: '<path d="M6.5 8h11a4 4 0 0 1 3.9 4.9l-1 4.4a2.3 2.3 0 0 1-3.9 1.1L14 16h-4l-2.5 2.4a2.3 2.3 0 0 1-3.9-1.1l-1-4.4A4 4 0 0 1 6.5 8zM8 11v3M6.5 12.5h3M15.5 12h.01M17.5 14h.01"/>',
+  server: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>',
+  doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
+  swap: '<path d="M7 7h12l-3-3M17 17H5l3 3"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>',
+  disk: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   lifebuoy: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m5.6 5.6 3.6 3.6M14.8 14.8l3.6 3.6M18.4 5.6l-3.6 3.6M9.2 14.8l-3.6 3.6"/>',
 };
 const icon = n => `<i data-i="${n}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ""}</svg></i>`;
 function hydrateIcons(root = document) {
   $$("i[data-i]", root).forEach(el => { if (!el.firstChild) el.outerHTML = icon(el.dataset.i); });
+}
+
+// Pictures from sp-mod.com come from ModStash's own store, which the browser extension fills.
+function sitePic(url) {
+  return /^https:\/\/files\.sp-mod\.com\/(mods|addons)\//.test(url || "") ? `/api/img?t=${TOKEN}&u=${encodeURIComponent(url)}` : url;
 }
 
 async function api(path, opt = {}) {
@@ -55,7 +70,7 @@ async function api(path, opt = {}) {
   }
   const r = await fetch("/api/" + path, init);
   let data = null;
-  try { data = await r.json(); } catch { }
+  try { data = JSON.parse(await r.text(), (k, v) => k === "thumbnail" ? sitePic(v) : v); } catch { }
   if (!r.ok) { const e = new Error(data?.error || ("HTTP " + r.status)); e.url = data?.url; e.code = r.status; throw e; }
   return data;
 }
@@ -75,19 +90,38 @@ function thumbHtml(url, name, badgeTL = "", badgeBL = "", onclick = "") {
   const initials = (name || "?").replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "?";
   let h = 0; for (const c of name || "") h = (h * 31 + c.charCodeAt(0)) % 360;
   const ph = `<div class="ph" style="background:linear-gradient(135deg,hsl(${h},35%,24%),hsl(${(h + 40) % 360},30%,12%))">${esc(initials)}</div>`;
-  const img = url ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(url)}" alt="">` : "";
+  const img = url ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(url)}" alt="" data-ini="${esc(initials)}" data-h="${h}">` : "";
   return `<div class="thumb" ${onclick}>${url ? img : ""}${url ? "" : ph}${badgeTL ? `<span class="badge-tl">${badgeTL}</span>` : ""}${badgeBL ? `<span class="badge-bl">${badgeBL}</span>` : ""}</div>`;
 }
-// image error fallback: first through the manager (cached), then a placeholder
 document.addEventListener("error", e => {
   const img = e.target;
   if (img.tagName !== "IMG" || !img.closest(".thumb, .cover, .tool-quick")) return;
   if (!img.dataset.viaProxy && /^https:/.test(img.src)) { img.dataset.viaProxy = "1"; img.src = `/api/img?t=${TOKEN}&u=${encodeURIComponent(img.src)}`; return; }
-  if (img.closest(".tool-quick")) { img.outerHTML = `<span class="ti-ph">${icon("play")}</span>`; return; }
+  const src = img.getAttribute("src") || "", later = src.startsWith("/api/img?") ? ` data-pic="${esc(src)}"` : "";
+  if (img.closest(".tool-quick")) { img.outerHTML = `<span class="ti-ph"${later}>${icon("play")}</span>`; return; }
   const box = img.parentElement;
   img.remove();
-  if (!box.querySelector(".ph")) box.insertAdjacentHTML("afterbegin", `<div class="ph" style="background:linear-gradient(135deg,#2a2f35,#15171a)">${box.classList.contains("cover") ? icon("puzzle") : "?"}</div>`);
+  const h = +img.dataset.h || 210;
+  if (!box.querySelector(".ph")) box.insertAdjacentHTML("afterbegin", `<div class="ph"${later} data-ini="${esc(img.dataset.ini || "")}" data-h="${h}" style="background:linear-gradient(135deg,hsl(${h},35%,24%),hsl(${(h + 40) % 360},30%,12%))">${box.classList.contains("cover") ? icon("puzzle") : esc(img.dataset.ini || "?")}</div>`);
 }, true);
+
+// New pictures from the extension: fill in the tiles that are still waiting for one.
+let picRev = 0;
+setInterval(async () => {
+  const waiting = document.querySelectorAll("[data-pic]");
+  if (!waiting.length || document.hidden) return;
+  try {
+    const { rev } = await api("pics");
+    if (rev === picRev) return;
+    picRev = rev;
+    waiting.forEach(ph => {
+      const img = new Image();
+      img.alt = ""; img.dataset.ini = ph.dataset.ini || ""; img.dataset.h = ph.dataset.h || "";
+      img.onload = () => ph.replaceWith(img);
+      img.src = ph.dataset.pic;
+    });
+  } catch { }
+}, 4000);
 
 function sanitize(html) {
   const doc = new DOMParser().parseFromString(html || "", "text/html");
@@ -109,7 +143,6 @@ document.addEventListener("click", e => {
   if (/^https?:\/\//.test(url)) api("open", { body: { url } }).catch(fail);
 });
 
-// ================= state =================
 const S = {
   state: null, tab: "browse",
   browse: { page: 1, lastPage: 1, total: 0, loading: false },
@@ -142,7 +175,6 @@ async function loadState() {
   pill.textContent = r.game && r.server ? "● Game and server running" : r.game ? "● Game running" : r.server ? "● Server running" : "● Ready";
   pill.classList.toggle("warn", r.game || r.server);
   $("#favCount").textContent = (st.settings.favorites || []).length;
-  // settings page
   $("#sDeps").checked = st.settings.installDependencies;
   $("#sKeepCfg").checked = st.settings.keepConfigs;
   $("#sAuto").checked = st.settings.autoConfirm;
@@ -160,19 +192,19 @@ async function saveSettings(patch) {
   await loadState();
 }
 
-// ================= tabs =================
 function showTab(name) {
   S.tab = name;
   $$("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
   $$(".page").forEach(p => p.hidden = p.id !== "page-" + name);
+  if (name === "browse") refreshStale();
   if (name === "installed") renderInstalled();
   if (name === "addons" && !$("#aGrid").children.length) loadAddons();
   if (name === "history") loadHistory();
   if (name === "settings") loadLog();
+  cloudShown(name === "cloud");
 }
 $$("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
-// ================= browse =================
 function sptTag(constraint, compatibleHint) {
   if (!constraint) return "";
   const mine = S.state?.sptVersion;
@@ -180,7 +212,6 @@ function sptTag(constraint, compatibleHint) {
   const label = ok && mine ? "SPT " + mine : "SPT " + constraint.replace(/[~^>=<\s]+/g, " ").trim().split(" ")[0];
   return `<span class="tag spt ${ok ? "" : "old"}" title="Made for SPT ${esc(constraint)}">${esc(label)}</span>`;
 }
-// rough check for the badge (the server decides for real which versions fit)
 function matchesSpt(c, v) {
   const n = s => s.split(".").map(x => parseInt(x) || 0);
   const [a, b, p] = n(v);
@@ -199,7 +230,6 @@ function matchesSpt(c, v) {
   });
 }
 
-// "Needs: BigBrain ✓  Waypoints (off)" and "Required by: SAIN, Questing Bots"
 function depChips(needs, requiredBy) {
   const n = (needs || []), r = (requiredBy || []);
   if (!n.length && !r.length) return "";
@@ -235,13 +265,29 @@ function modCard(m, opts = {}) {
   return opts.compact ? `<div class="rec-card">${inner}</div>` : `<div class="card">${inner}</div>`;
 }
 
+function bCols() {
+  const t = getComputedStyle($("#bGrid")).gridTemplateColumns;
+  return $("#bGrid").offsetWidth && /^[\d.]+px/.test(t) ? t.split(" ").length : S.cols || 1;
+}
+function bPerPage() {
+  const v = +$("#bPer").value, c = S.cols = bCols(), o = S.per;
+  let n = Math.ceil(v / c) * c;
+  if (n > 60) n = Math.floor(60 / c) * c;
+  if (o && o !== n && S.browse.page > 1) S.browse.page = Math.min(Math.round((S.browse.page - 1) * o / n) + 1, Math.max(1, Math.ceil(S.browse.total / n)));
+  return S.per = n;
+}
+let colTimer;
+new ResizeObserver(() => {
+  clearTimeout(colTimer);
+  if (S.per && bCols() !== S.cols) colTimer = setTimeout(() => { if (bCols() !== S.cols) loadBrowse(1); }, 300);
+}).observe($("#bGrid"));
 function browseParams() {
   const p = new URLSearchParams();
   p.set("q", $("#bQuery").value.trim());
   p.set("spt", $("#bSpt").value);
   p.set("category", $("#bCat").value);
   p.set("sort", $("#bSort").value);
-  p.set("perPage", $("#bPer").value);
+  p.set("perPage", bPerPage());
   p.set("page", S.browse.page);
   if ($("#bHideInst").checked) p.set("hideInstalled", "1");
   if ($("#bFika").checked) p.set("fika", "1");
@@ -250,12 +296,22 @@ function browseParams() {
   return p;
 }
 
+// Back in ModStash after a few minutes: reload the list quietly, keeping the place.
+function refreshStale() {
+  if (S.tab !== "browse" || document.hidden || !S.browseAt || Date.now() - S.browseAt < 3 * 60000 || !$("#modalBack").hidden) return;
+  S.browseAt = Date.now(); // one try, also when offline
+  S.browseFresh = true;
+  loadBrowse(1);
+}
+window.addEventListener("focus", () => setTimeout(refreshStale, 800)); // let the click that brought you back finish first
+document.addEventListener("visibilitychange", refreshStale);
+
 let browseSeq = 0;
 async function loadBrowse(resetPage) {
-  if (!S.state?.ready) { $("#bGrid").innerHTML = ""; $("#bEmpty").hidden = false; $("#bEmpty").textContent = "Choose your SPT game folder above (the folder with EscapeFromTarkov.exe)."; return; }
-  if (resetPage) S.browse.page = 1;
+  if (!S.state?.ready) { $("#bGrid").innerHTML = ""; $("#bEmpty").hidden = false; $("#bEmpty").textContent = "Choose your SPT game folder above (with EscapeFromTarkov.exe)."; return; }
+  if(resetPage===true)S.browse.page = 1;
   const seq = ++browseSeq;
-  $("#bGrid").innerHTML = Array.from({ length: 6 }, () => '<div class="skeleton"></div>').join("");
+  if(resetPage!==1)$("#bGrid").innerHTML = '<div class="skeleton"></div>'.repeat(6);
   $("#bEmpty").hidden = true;
   status("Loading mods from sp-mod.com …");
   try {
@@ -264,7 +320,7 @@ async function loadBrowse(resetPage) {
     }
     const r = await api("mods?" + browseParams());
     if (seq !== browseSeq) return;
-    S.browse.lastPage = r.lastPage; S.browse.total = r.total;
+    S.browse.lastPage = r.lastPage; S.browse.total = r.total; S.browseAt = Date.now();
     $("#bGrid").innerHTML = r.items.map(m => modCard(m)).join("");
     $("#bEmpty").hidden = r.items.length > 0;
     $("#bEmpty").textContent = "No mods found.";
@@ -273,8 +329,8 @@ async function loadBrowse(resetPage) {
     $("#bPrev").disabled = r.page <= 1;
     $("#bNext").disabled = r.page >= r.lastPage;
     status("Ready");
-  } catch (e) { if (seq === browseSeq) { $("#bGrid").innerHTML = ""; fail(e); } }
-}
+  } catch (e) { if (seq === browseSeq) { if(resetPage!==1)$("#bGrid").innerHTML = ""; fail(e); } }
+}    
 
 async function initBrowseFilters() {
   const spt = S.state?.sptVersion;
@@ -294,13 +350,13 @@ $("#bClear").onclick = () => { $("#bQuery").value = ""; loadBrowse(true); };
 $("#bRefresh").onclick = () => { S.browseFresh = true; loadBrowse(false); };
 $("#bPrev").onclick = () => { if (S.browse.page > 1) { S.browse.page--; loadBrowse(false); $("main").scrollTop = 0; } };
 $("#bNext").onclick = () => { if (S.browse.page < S.browse.lastPage) { S.browse.page++; loadBrowse(false); $("main").scrollTop = 0; } };
-// card actions (browse + recommendations)
 document.addEventListener("click", async e => {
   const el = e.target.closest("[data-act]");
   if (!el) return;
   const id = +el.dataset.id;
   switch (el.dataset.act) {
     case "details": openMod(id); break;
+    case "addon": openAddon(id); break;
     case "install": installMod(id, 0); break;
     case "fav": {
       const favs = new Set(S.state.settings.favorites || []);
@@ -313,6 +369,24 @@ document.addEventListener("click", async e => {
   }
 });
 
+function detailsAttr(i) {
+  const am = /^addon:(\d+)$/.exec(i.key || "");
+  if (am) return `data-act="addon" data-id="${am[1]}"`;
+  return i.modId ? `data-act="details" data-id="${i.modId}"` : "";
+}
+
+function cmpVer(a, b) {
+  const p = s => String(s || "").replace(/^v/i, "").split(/[.\-+]/).map(x => /^\d+$/.test(x) ? +x : x);
+  const x = p(a), y = p(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const u = x[i] ?? 0, v = y[i] ?? 0;
+    if (u === v) continue;
+    if (typeof u === "number" && typeof v === "number") return u - v;
+    return String(u).localeCompare(String(v));
+  }
+  return 0;
+}
+
 async function installMod(modId, versionId, name) {
   try {
     const job = await api("install", { body: { modId, versionId, name } });
@@ -321,7 +395,6 @@ async function installMod(modId, versionId, name) {
   } catch (e) { fail(e); }
 }
 
-// ================= mod details modal =================
 function openModal(html) {
   $("#modal").innerHTML = html;
   hydrateIcons($("#modal"));
@@ -337,13 +410,14 @@ async function openMod(id) {
     const m = await api("mod/" + id);
     const inst = m.installed;
     const tags = [m.category ? `<span class="tag">${esc(m.category)}</span>` : "", m.fika ? `<span class="tag fika">Fika Compatible</span>` : "",
-      inst ? `<span class="tag fika">Installed ${esc(inst.version || "")}${inst.enabled ? "" : " (disabled)"}</span>` : "", inst?.update ? `<span class="tag accent">Update ${esc(inst.update)}</span>` : "",
+      inst ? `<span class="tag fika">Installed ${esc(inst.version || "")}${inst.enabled ? "" : " (disabled)"}</span>` : "", inst?.update ? `<span class="tag accent">Update ${esc(inst.update)}</span>` : (inst && m.versions.find(v => v.compatible) && cmpVer(m.versions.find(v => v.compatible).version, inst.version) > 0 ? `<span class="tag accent">Update ${esc(m.versions.find(v => v.compatible).version)}</span>` : ""),
       m.cheat ? `<span class="tag warn">Cheat mod</span>` : ""].join("");
     const best = m.versions.find(v => v.compatible);
+    const newer = inst && best && cmpVer(best.version, inst.version) > 0;
     const vrows = m.versions.map(v => `
       <div class="vrow">
         <span class="v">${esc(v.version)}</span>
-        <span class="tag spt ${v.compatible ? "" : "old"}">SPT ${esc(v.sptConstraint || "?")}</span>
+        <span class="tag spt ${v.compatible ? "" : "old"}"${v.nearMatch ? ` title="Made for an older ${esc(S.state?.sptVersion || "")} patch of the same SPT line - usually works"` : ""}>SPT ${esc(v.sptConstraint || "?")}${v.nearMatch ? " ~" : ""}</span>
         <details><summary>${fmtDate(v.publishedAt)} · <span class="st">${icon("dl")}${fmtN(v.downloads)}</span>${v.contentLength ? " · " + fmtSize(v.contentLength) : ""}</summary><div class="desc">${sanitize(v.description)}</div></details>
         <button class="btn btn-sm ${v.compatible ? "btn-accent" : ""}" data-iv="${v.id}" data-compat="${v.compatible ? 1 : 0}" data-v="${esc(v.version)}">${icon("download")}${inst && inst.version === v.version ? "Reinstall" : "Install"}</button>
       </div>`).join("");
@@ -367,7 +441,7 @@ async function openMod(id) {
         ${best ? "" : `<span class="note">No version for your SPT ${esc(S.state.sptVersion || "")}</span>`}
         <span class="grow"></span>
         <button class="btn" data-url="${esc(m.page)}">${icon("link")}Open on sp-mod.com</button>
-        ${best ? `<button class="btn btn-accent" id="mInstall">${icon("download")}${inst?.update ? "Update to " + esc(best.version) : inst ? "Reinstall (" + esc(best.version) + ")" : "Install (" + esc(best.version) + ")"}</button>` : ""}
+        ${best ? `<button class="btn btn-accent" id="mInstall">${icon("download")}${inst?.update || newer ? "Update to " + esc(best.version) : inst ? "Reinstall (" + esc(best.version) + ")" : "Install (" + esc(best.version) + ")"}</button>` : ""}
       </div>`);
     $("#mClose").onclick = closeModal;
     $$(".mtabs button").forEach(b => b.onclick = () => {
@@ -382,10 +456,66 @@ async function openMod(id) {
   } catch (e) { closeModal(); fail(e); }
 }
 
-// ================= addons =================
-async function loadAddons() {
+async function installAddon(id, versionId, name, parent) {
+  if (parent && !parent.ready) {
+    if (await ask(`This needs "${parent.name}", which is not installed (or disabled).\n\nInstall "${parent.name}" first?`)) { installMod(parent.id, 0, parent.name); return; }
+    if (!await ask("Install the addon anyway?")) return;
+  }
+  try { await api("install", { body: { addonId: id, versionId, name } }); toast(`"${name}" added to the queue`); pollJobs(true); } catch (err) { fail(err); }
+}
+
+async function openAddon(id) {
+  openModal(`<div class="mbody" style="padding:30px"><div class="skeleton" style="min-height:300px"></div></div>`);
+  try {
+    const a = await api("addondetail/" + id);
+    const inst = a.installed, best = a.versions[0];
+    const tags = [`<span class="tag">Addon</span>`,
+      inst ? `<span class="tag fika">Installed ${esc(inst.version || "")}${inst.enabled ? "" : " (disabled)"}</span>` : "",
+      inst && best && inst.version !== best.version ? `<span class="tag accent">Newer: ${esc(best.version)}</span>` : "",
+      a.ads ? `<span class="tag warn">Contains ads</span>` : ""].join("");
+    const parent = a.parent ? `<div class="parent ${a.parent.ready ? "ready" : "missing"}" style="margin-top:8px">${icon(a.parent.ready ? "check-circle" : "warn")}<span>Parent:</span><span class="name" data-act="details" data-id="${a.parent.id}" style="cursor:pointer">${esc(a.parent.name)}</span><span class="state">${a.parent.ready ? "READY" : "MISSING"}</span></div>` : "";
+    const vrows = a.versions.map(v => `
+      <div class="vrow">
+        <span class="v">${esc(v.version)}</span>
+        ${v.modConstraint ? `<span class="tag spt" title="Version of the parent mod it is made for">Mod ${esc(v.modConstraint)}</span>` : ""}
+        <details><summary>${fmtDate(v.publishedAt)}${v.contentLength ? " · " + fmtSize(v.contentLength) : ""}</summary><div class="desc">${sanitize(v.description)}</div></details>
+        <button class="btn btn-sm ${v === best ? "btn-accent" : ""}" data-av="${v.id}" data-v="${esc(v.version)}">${icon("download")}${inst && inst.version === v.version ? "Reinstall" : "Install"}</button>
+      </div>`).join("");
+    openModal(`
+      <div class="mhead">
+        ${thumbHtml(a.thumbnail, a.name)}
+        <div style="flex:1;min-width:0">
+          <h2>${esc(a.name)}</h2>
+          <div class="by">by <b>${esc(a.author || "?")}</b> · <span class="st">${icon("dl")}${fmtN(a.downloads)}</span>${a.updated ? " · updated " + fmtDate(a.updated) : ""}</div>
+          <div class="tags" style="margin-top:8px">${tags}</div>
+          ${parent}
+          <div class="teaser" style="margin-top:8px">${esc(a.teaser || "")}</div>
+        </div>
+        <button class="icon-btn" id="mClose">${icon("x")}</button>
+      </div>
+      <div class="mtabs"><button class="on" data-mt="desc">Description</button><button data-mt="vers">Versions (${a.versions.length})</button></div>
+      <div class="mbody">
+        <div id="mt-desc" class="desc">${sanitize(a.description || a.teaser || "")}</div>
+        <div id="mt-vers" class="vlist" hidden>${vrows || '<div class="muted">No versions.</div>'}</div>
+      </div>
+      <div class="mfoot">
+        <span class="grow"></span>
+        <button class="btn" data-url="${esc(a.page)}">${icon("link")}Open on sp-mod.com</button>
+        ${best ? `<button class="btn btn-accent" id="mInstall">${icon("download")}${inst ? (inst.version === best.version ? "Reinstall (" : "Update to (") : "Install ("}${esc(best.version)})</button>` : ""}
+      </div>`);
+    $("#mClose").onclick = closeModal;
+    $$(".mtabs button").forEach(b => b.onclick = () => {
+      $$(".mtabs button").forEach(x => x.classList.toggle("on", x === b));
+      $("#mt-desc").hidden = b.dataset.mt !== "desc"; $("#mt-vers").hidden = b.dataset.mt !== "vers";
+    });
+    if (best) $("#mInstall").onclick = () => { closeModal(); installAddon(a.id, best.id, a.name, a.parent); };
+    $$("[data-av]").forEach(b => b.onclick = () => { closeModal(); installAddon(a.id, +b.dataset.av, a.name, a.parent); });
+  } catch (e) { closeModal(); fail(e); }
+}
+
+async function loadAddons(q) {
   if (!S.state?.ready) return;
-  $("#aGrid").innerHTML = Array.from({ length: 4 }, () => '<div class="skeleton" style="min-height:330px"></div>').join("");
+  if (q !== 1) $("#aGrid").innerHTML = '<div class="skeleton" style="min-height:330px"></div>'.repeat(4);
   try {
     const p = new URLSearchParams({ q: $("#aQuery").value.trim(), sort: $("#aSort").value, filter: $("#aFilter").value, page: S.addons.page, perPage: 24 });
     if (S.addons.reload) { p.set("reload", "1"); S.addons.reload = false; }
@@ -397,10 +527,10 @@ async function loadAddons() {
     $("#aPrev").disabled = r.page <= 1; $("#aNext").disabled = r.page >= r.lastPage;
     $("#aGrid").innerHTML = items.map(a => `
       <div class="acard">
-        <div class="cover">${a.thumbnail ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(a.thumbnail)}" alt="">` : `<div class="ph">${icon("puzzle")}</div>`}
+        <div class="cover" data-act="addon" data-id="${a.id}" style="cursor:pointer">${a.thumbnail ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(a.thumbnail)}" alt="">` : `<div class="ph">${icon("puzzle")}</div>`}
           ${a.installed ? `<span class="tag fika inst">✓ Installed ${esc(a.installed.version || "")}</span>` : ""}</div>
         <div class="abody">
-          <h3 title="${esc(a.name)}">${esc(a.name)}</h3>
+          <h3 title="${esc(a.name)}" data-act="addon" data-id="${a.id}" style="cursor:pointer">${esc(a.name)}</h3>
           <div class="by">by ${esc(a.author || "?")} · <span class="mono st">${icon("dl")}${fmtN(a.downloads)}</span>${a.updated ? " · " + fmtDate(a.updated) : ""}</div>
           <div class="teaser">${esc(a.teaser)}</div>
           ${a.parent ? `<div class="parent ${a.parent.ready ? "ready" : "missing"}">${icon(a.parent.ready ? "check-circle" : "warn")}<span>Parent:</span><span class="name" data-act="details" data-id="${a.parent.id}" style="cursor:pointer">${esc(a.parent.name)}</span><span class="state">${a.parent.ready ? "READY" : "MISSING"}</span></div>` : `<div class="parent missing">${icon("info")}<span>No parent mod given</span></div>`}
@@ -410,8 +540,8 @@ async function loadAddons() {
           </div>
         </div>
       </div>`).join("") || '<div class="empty">No addons found.</div>';
-  } catch (e) { $("#aGrid").innerHTML = ""; fail(e); }
-}
+  } catch (e) { if (q !== 1) $("#aGrid").innerHTML = ""; fail(e); }
+}     
 $("#aGrid").addEventListener("click", async e => {
   const b = e.target.closest("[data-addon]");
   if (!b) return;
@@ -434,7 +564,7 @@ async function loadInstalled(mode = "") {
   if (mode === "rescan") status("Scanning installed mods …");
   try {
     const r = await api("installed" + (mode ? "?" + mode + "=1" : ""));
-    S.installed = r.items; S.checked = r.checkedUpdates; S.doctor = r.doctor;
+    S.installed = r.items; S.checked = r.checkedUpdates; S.doctor = r.doctor; S.updateError = r.updateError;
     renderToolBar();
     renderInstalled();
     loadProfiles();
@@ -455,7 +585,7 @@ function renderInstalled() {
   list.sort((a, b) => ($("#iUpdFirst").checked ? (!!b.update - !!a.update) : 0) || by(a, b));
   const all = S.installed.filter(i => !i.core);
   const ups = all.filter(i => i.update).length, on = all.filter(i => i.enabled).length;
-  $("#iSummary").innerHTML = `${all.length} installed (${on} active, ${all.length - on} disabled)` + (ups ? ` · <span style="color:var(--accent2)">${ups} update${ups > 1 ? "s" : ""} available</span>` : S.checked ? " · all up to date" : "");
+  $("#iSummary").innerHTML = `${all.length} installed (${on} active, ${all.length - on} disabled)` + (ups ? ` · <span style="color:var(--accent2)">${ups} update${ups > 1 ? "s" : ""} available</span>` : S.checked ? " · all up to date" : "") + (S.updateError ? ` · <span style="color:var(--bad)" title="${esc(S.updateError)}">⚠ ${esc(S.updateError)}</span>` : "");
   $("#iUpdateAll").innerHTML = `${icon("up")}Update All (${ups})`;
   const probs = all.filter(hasProb).length, errs = all.filter(i => (i.problems || []).some(p => p.severity === "error")).length;
   $("#cProb").textContent = probs; $("#cProb").classList.toggle("bad", errs > 0);
@@ -480,9 +610,9 @@ function renderInstalled() {
     return `
     <div class="icard ${i.enabled ? "" : "off"} ${i.update ? "upd" : ""} ${i.core ? "core" : ""} ${(i.problems || []).some(p => p.severity === "error") ? "perr" : ""} ${S.sel.has(i.key) ? "selected" : ""}">
       ${selBox(i)}
-      ${thumbHtml(i.thumbnail, i.name, "", i.fika ? '<span class="tag fika">Fika</span>' : "", i.modId ? `data-act="details" data-id="${i.modId}"` : "")}
+      ${thumbHtml(i.thumbnail, i.name, "", i.fika ? '<span class="tag fika">Fika</span>' : "", detailsAttr(i))}
       <div class="body">
-        <div class="title"><h3 ${i.modId ? `data-act="details" data-id="${i.modId}"` : ""} title="${esc(i.name)}">${esc(i.name)}</h3></div>
+        <div class="title"><h3 ${detailsAttr(i)} title="${esc(i.name)}">${esc(i.name)}</h3></div>
         <div class="guid" title="${esc((i.guids || []).join(", "))}">${esc((i.guids || []).join(" · ") || "no GUID found")}</div>
         <div class="tags">${tags}</div>
         <div class="meta"><b>v${esc(i.version || "?")}</b> · ${esc(i.source)}${i.installedAt ? " · installed " + fmtDate(i.installedAt) : ""} · <span class="mono" title="${esc(i.roots.join("\n"))}">${esc(i.roots.join(", "))}</span></div>
@@ -889,7 +1019,11 @@ document.addEventListener("click", e => { if (e.target.closest("[data-setdir]"))
 $("#gamePath").onclick = chooseDir;
 $("#sptVersion").addEventListener("change", async e => { await saveSettings({ sptVersionOverride: e.target.value.trim() || null }).catch(fail); await afterGameChange(); });
 $("#btnLaunch").onclick = async () => {
-  try { const r = await api("launch", { body: {} }); toast(r.server ? "Starting the SPT server and launcher" : "Starting the launcher", "good"); } catch (e) { fail(e); }
+  try {
+    const r = await api("launch", { body: {} });
+    if (r.cloud) { toast("Starting the cloud server, the tunnel and the launcher – see Cloud", "good"); showTab("cloud"); cloudView("control"); cloudPoll(true); }
+    else toast(r.server ? "Starting the SPT server and launcher" : "Starting the launcher", "good");
+  } catch (e) { fail(e); }
 };
 async function afterGameChange() {
   await loadState();
@@ -917,6 +1051,16 @@ async function uploadFiles(files) {
   }
   pollJobs(true);
 }
+
+// Jobs can also be started by the browser extension: pick those up.
+setInterval(async () => {
+  try {
+    const jobs = await api("jobs");
+    if (!jobs.some(j => !S.jobs.some(o => o.id === j.id))) return;
+    await pollJobs(true);
+    await loadInstalled();
+  } catch (e) { console.warn(e); }
+}, 3000);
 
 // ================= queue =================
 const STATE_TXT = { queued: "queued", downloading: "downloading", preparing: "preparing", confirm: "confirm", installing: "installing", done: "done", manual: "install by hand", failed: "failed", cancelled: "cancelled" };
@@ -946,8 +1090,8 @@ async function pollJobs(open) {
     if (finished.length) {
       finished.forEach(j => toast(`✓ ${j.title} installed. Restart the server and the game to use it.`, "good"));
       await loadInstalled();
-      if (S.tab === "browse") loadBrowse(false);
-      if (S.tab === "addons") loadAddons();
+      if (S.tab === "browse" && !active.length) loadBrowse(1);    
+      if (S.tab === "addons" && !active.length)loadAddons(1);
       if (S.tab === "history") loadHistory();
       status("Ready");
     }
@@ -1058,6 +1202,7 @@ if (host) {
   document.addEventListener("dblclick", e => { if (dragArea(e)) host.postMessage("max"); });
   host.addEventListener("message", e => {
     if (e.data === "state:max") { $("#wbMax").title = "Restore"; $("#wbMax").innerHTML = '<svg viewBox="0 0 12 12"><rect x="2.5" y="4" width="5.5" height="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 4V2.5h5v5H8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>'; }
+    if (typeof e.data === "string" && e.data.startsWith("askclose:")) { askCloseCloud(JSON.parse(e.data.slice(9))); return; }
     if (e.data === "state:normal") { $("#wbMax").title = "Maximize"; $("#wbMax").innerHTML = '<svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>'; }
   });
   host.postMessage("hello");
@@ -1476,3 +1621,328 @@ function ask(msg, o = {}) {
 }
 /** Text input; resolves to the text, or null when cancelled. */
 function askText(label, value = "") { return askOpen({ title: label, body: "", ok: "OK", danger: false, input: value }); }
+
+
+// ================= Tarkov Cloud =================
+const CL = { seq: 0, busy: false, title: "", view: "control", status: null, cloudMode: false, src: "spt", conLive: false, visible: false, cfg: {}, ready: false, timer: null, outTimer: null, conTimer: null };
+const CL_COL = { Cyan: "#5cc8ff", Green: "#4cc38a", Yellow: "#f2c879", Red: "#f58c8c", DarkGray: "#7d869a", Gray: "#b7c0d0", White: "#e5eaf4", DarkYellow: "#d4a72c", Magenta: "#e879f9", Err: "#f58c8c" };
+const CL_KEYS = ["Project", "Account", "ProfileId", "GamePath", "LocalHeadless", "Machine", "Zone", "SshKeyFile", "SptPort", "UploadLimitMbit", "IdleMinutes"];
+
+function cloudView(v) {
+  CL.view = v;
+  $$("#clViews button").forEach(b => b.classList.toggle("on", b.dataset.cv === v));
+  $$("#page-cloud .cl-view").forEach(el => el.hidden = !CL.ready || el.dataset.cv !== v);
+  if (v === "console" && CL.visible) conConnectCl(); else conStopCl();
+}
+$("#clViews").onclick = e => { const b = e.target.closest("[data-cv]"); if (b) cloudView(b.dataset.cv); };
+
+function cloudShown(on) {
+  CL.visible = on;
+  if (on) { cloudPoll(true); if (CL.view === "console") conConnectCl(); }
+  else conStopCl();
+  cloudSchedule();
+}
+function cloudSchedule() {
+  clearTimeout(CL.timer);
+  CL.timer = setTimeout(() => cloudPoll(false), CL.visible ? 3000 : CL.busy ? 5000 : 20000);
+  clearInterval(CL.outTimer);
+  if (CL.visible || CL.busy) CL.outTimer = setInterval(cloudOut, CL.visible ? 700 : 4000);
+}
+
+// ---------- state ----------
+async function cloudPoll(force) {
+  try { cloudApply(await api(force ? "cloud/status" : "cloud/state", force ? { body: {} } : {})); }
+  catch (e) { if (CL.visible) console.warn(e); }
+  cloudSchedule();
+}
+function cdot(el, cls) { el.className = "cdot" + (cls ? " " + cls : ""); }
+function cloudApply(st) {
+  CL.ready = st.ready;
+  $("#clSetup").hidden = st.ready;
+  $("#clViews").hidden = !st.ready;
+  $("#clHome").textContent = st.home ? "· " + st.home : "";
+  $("#clFolder").value = st.home || "";
+  $("#clScriptsVer").textContent = st.scripts || "";
+  $$("#page-cloud .cl-view").forEach(el => el.hidden = !st.ready || el.dataset.cv !== CL.view);
+  const badge = $("#cloudBadge");
+  if (!st.ready) { badge.hidden = true; return; }
+  if (st.busy !== CL.busy || (st.busy && st.title !== CL.title)) clSetBusy(st.busy, st.title);
+  if (st.config && JSON.stringify(st.config) !== JSON.stringify(CL.cfg)) clFillConfig(st.config);
+  clSetMode(st.serverInCloud);
+  const sd = st.status || {};
+  $("#clSpin").hidden = !sd.refreshing;
+  if (sd.data) clShowStatus(sd.data, st.tunnel);
+  else if (sd.error) { cdot($("#clVmDot"), "bad"); $("#clVmTxt").textContent = "Setup needed"; $("#clVmSub").textContent = sd.error; }
+  // changes since the last Update mods
+  const ch = st.changes || {};
+  const box = $("#clChange");
+  if (ch.mods) { box.hidden = false; $("#clChangeTxt").textContent = "Your mods changed since the last Update mods – the headless" + (CL.cloudMode ? " and the cloud SPT server" : "") + " still use" + (CL.cloudMode ? "" : "s") + " the old ones."; $("#clChangeGo").textContent = "Update mods"; $("#clChangeGo").dataset.go = "update"; }
+  else if (ch.configs) { box.hidden = false; $("#clChangeTxt").textContent = "Your BepInEx settings changed since they were last sent to the cloud."; $("#clChangeGo").textContent = "Update configs"; $("#clChangeGo").dataset.go = "syncconfigs"; }
+  else box.hidden = true;
+  const vmOn = sd.data && sd.data.vm === "RUNNING";
+  badge.hidden = !(ch.mods || ch.configs || vmOn || st.busy);
+  badge.className = "count cl-dot" + (ch.mods || ch.configs ? " chg" : " on");
+  badge.textContent = ch.mods || ch.configs ? "!" : st.busy ? "…" : "●";
+  badge.title = ch.mods ? "Mods changed – Update mods" : ch.configs ? "Settings changed – Update configs" : vmOn ? "Cloud server running" : st.busy ? st.title : "";
+  if (CL.view === "console" && CL.visible && !CL.conLive && vmOn && CL.lastVm !== "RUNNING") conConnectCl();
+  CL.lastVm = sd.data && sd.data.vm;
+}
+function clSetMode(cloud) {
+  CL.cloudMode = cloud;
+  $("#clMoveTxt").textContent = cloud ? "Move SPT server back to this PC" : "Move SPT server to the cloud";
+  $("#clMoveSub").textContent = cloud ? "downloads your profile again" : "frees ~4 GB RAM on your PC – PLAY SPT then starts everything in the cloud";
+  $("#clPlaySub").textContent = cloud ? "Cloud server, SPT server and headless – opens the launcher (same as PLAY SPT)" : "Start cloud server, headless and tunnel (start your SPT server first)";
+  $("#clBackupSub").textContent = cloud ? "cloud profile to this PC" : "only with the server in the cloud";
+  if (!CL.busy) $("#clBackup").disabled = !cloud;
+}
+function clShowStatus(s, tunnel) {
+  CL.status = s;
+  const running = s.vm === "RUNNING";
+  if (running) { cdot($("#clVmDot"), "warn"); $("#clVmTxt").textContent = "Running"; $("#clVmSub").textContent = `costs per hour · ${s.ip || ""}`; }
+  else if (s.vm === "none") { cdot($("#clVmDot")); $("#clVmTxt").textContent = "Not created"; $("#clVmSub").textContent = "Settings › Create cloud server"; }
+  else { cdot($("#clVmDot"), "good"); $("#clVmTxt").textContent = "Off"; $("#clVmSub").textContent = `no hourly cost · ${s.zone || ""}`; }
+  if (s.mode === "cloud") { $("#clSptTxt").textContent = "In the cloud"; cdot($("#clSptDot"), running ? "good" : ""); $("#clSptSub").textContent = running ? "start the game with PLAY SPT / Play" : "starts with Play"; }
+  else { $("#clSptTxt").textContent = "On this PC"; cdot($("#clSptDot"), s.spt === "running" ? "good" : ""); $("#clSptSub").textContent = s.spt === "running" ? "running" : "not running – start it before Play"; }
+  const t = tunnel || s.tunnel;
+  cdot($("#clTunDot"), t ? "good" : ""); $("#clTunTxt").textContent = t ? "Open" : "Closed";
+  $("#clTunSub").textContent = tunnel ? "held by ModStash – keep it open (or in the tray) while playing" : s.tunnel ? "open (another window holds it)" : "";
+}
+$("#clRefresh").onclick = () => cloudPoll(true);
+
+// ---------- output ----------
+const clOut = $("#clOut");
+function clLine(text, cls, color) {
+  const stick = clOut.scrollTop + clOut.clientHeight >= clOut.scrollHeight - 30;
+  const d = document.createElement("div");
+  d.textContent = text === "" ? " " : text;
+  if (cls) d.className = cls;
+  if (color) d.style.color = color;
+  clOut.appendChild(d);
+  while (clOut.childElementCount > 5000) clOut.firstElementChild.remove();
+  if (stick) clOut.scrollTop = clOut.scrollHeight;
+}
+function clHandle(raw) {
+  const t = raw.replace(/\x1B\[[0-9;?]*[A-Za-z]/g, "");
+  let m;
+  if ((m = /^##P## (\d+)\|(.*)$/.exec(t))) { $("#clProg").hidden = false; $("#clProgBar").style.width = m[1] + "%"; $("#clProgTxt").textContent = `${m[1]} %   ${m[2]}`; return; }
+  if ((m = /^##BEGIN## (.*)$/.exec(t))) { clSetBusy(true, m[1]); $("#clProg").hidden = true; $("#clProgBar").style.width = "0"; clLine(""); clLine("› " + m[1] + "   " + new Date().toLocaleTimeString(), "l-head"); return; }
+  if ((m = /^##END## (-?\d+)\|(\d+)$/.exec(t))) {
+    const code = +m[1], secs = +m[2], mm = Math.floor(secs / 60), ss = String(secs % 60).padStart(2, "0");
+    if (code === 0) clLine(`Done (${mm}:${ss} min)`, "l-ok"); else clLine(`Stopped with an error (code ${code}) – see the red lines above.`, "l-err");
+    const title = CL.title;
+    $("#clProg").hidden = true; clSetBusy(false);
+    if (!CL.visible && !CL.replay) toast(`Tarkov Cloud: ${title} – ${code === 0 ? "done" : "failed"}`, code === 0 ? "good" : "bad", () => { showTab("cloud"); cloudView("control"); });
+    setTimeout(() => cloudPoll(false), 300);
+    return;
+  }
+  if (t === "##TUNNELOPEN##") { setTimeout(() => cloudPoll(false), 500); return; }
+  if ((m = /^##(\w+)## ?(.*)$/.exec(t))) { clLine(m[2], m[1] === "Red" || m[1] === "Err" ? "l-err" : "", CL_COL[m[1]]); return; }
+  if (t.startsWith("JSON ")) return;
+  clLine(t);
+}
+let clOutBusy = false;
+async function cloudOut() {
+  if (clOutBusy || !CL.ready) return;
+  clOutBusy = true;
+  try {
+    const r = await api("cloud/out?since=" + CL.seq);
+    if (r.reset) clOut.replaceChildren();
+    CL.replay = CL.seq === 0;
+    r.lines.forEach(clHandle);
+    CL.replay = false;
+    CL.seq = r.seq;
+  } catch { } finally { clOutBusy = false; }
+}
+function clSetBusy(b, title) {
+  CL.busy = b; CL.title = b ? title : "";
+  $$("#page-cloud [data-crun], #clMove, #clGrow, #clSwitch, #clChangeGo").forEach(x => x.disabled = b);
+  if (!b) $("#clBackup").disabled = !CL.cloudMode;
+  $("#clCancel").hidden = !b;
+  $("#clRunTitle").textContent = b ? "Running: " + title : "Output";
+  $("#clRunTitle").classList.toggle("running", b);
+  cloudSchedule();
+}
+$("#clClear").onclick = () => clOut.replaceChildren();
+$("#clCancel").onclick = async () => {
+  if (await ask(`Cancel “${CL.title}”?\n\nUploads can be resumed later – finished parts are kept.`, { ok: "Cancel it", danger: true })) api("cloud/cancel", { body: {} }).then(cloudApply).catch(fail);
+};
+async function cloudRun(action, title, args = []) {
+  if (CL.busy) { toast("Tarkov Cloud is busy: " + CL.title, "bad"); return; }
+  cloudView("control");
+  try { cloudApply(await api("cloud/run", { body: { action, title, args } })); cloudOut(); }
+  catch (e) { fail(e); }
+}
+$("#page-cloud").addEventListener("click", async e => {
+  const b = e.target.closest("[data-crun]");
+  if (b) {
+    if (b.dataset.confirm && !(await ask(b.dataset.title + "?\n\n" + b.dataset.confirm, { ok: b.dataset.title }))) return;
+    cloudRun(b.dataset.crun, b.dataset.title, b.dataset.args ? b.dataset.args.split(" ") : []);
+    return;
+  }
+  const o = e.target.closest("[data-copen]");
+  if (o) api("cloud/open", { body: { what: o.dataset.copen } }).catch(fail);
+});
+$("#clChangeGo").onclick = () => { const go = $("#clChangeGo").dataset.go; cloudRun(go, go === "update" ? "Update mods" : "Update configs"); };
+$("#clChangeOk").onclick = async () => {
+  if (await ask("Mark the cloud server as up to date?\n\nOnly if you already updated it another way (e.g. with TarkovCloud.exe). The reminder comes back with the next mod change.", { ok: "Mark up to date" }))
+    api("cloud/synced", { body: {} }).then(cloudApply).catch(fail);
+};
+$("#clMove").onclick = async () => {
+  if (CL.cloudMode) {
+    if (!(await ask("Move the SPT server back to this PC?\n\nThe cloud SPT server is stopped and your profile is downloaded into SPT_Runtime\\user\\profiles.\nAfterwards PLAY SPT starts the server on your PC again.", { ok: "Move back" }))) return;
+    cloudRun("tolocal", "Move SPT server back to this PC");
+  } else {
+    if (!(await ask("Move the SPT server to the cloud?\n\nClose your SPT server first.\n\nYour server, server mods and profiles are uploaded, and the server is started once to check it works (10–30 min). If the cloud disk is too small it grows automatically (about $0.10 per GB per month).\n\nAfterwards PLAY SPT starts everything in the cloud.", { ok: "Move to cloud" }))) return;
+    cloudRun("tocloud", "Move SPT server to the cloud", ["-AllowGrow"]);
+  }
+};
+$("#clGrow").onclick = async () => {
+  const v = await askText("New disk size in GB (it can only grow; about $0.10 per GB per month)", CL.cfg.DiskGB || "200");
+  if (v === null) return;
+  if (!/^\d+$/.test(v.trim())) { toast("Please enter a number.", "bad"); return; }
+  cloudRun("growdisk", `Grow disk to ${v.trim()} GB`, ["-SizeGB", v.trim()]);
+};
+$("#clSwitch").onclick = async () => {
+  const proj = $("#clSwProject").value.trim(), acc = $("#clSwAccount").value.trim();
+  if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(proj)) { $("#clSwMsg").textContent = "Enter a valid project ID (e.g. tarkov-cloud-123456)."; return; }
+  if (acc && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(acc)) { $("#clSwMsg").textContent = "That does not look like an e-mail address."; return; }
+  $("#clSwMsg").textContent = "";
+  const txt = `Switch server to “${proj}”?\n\n` +
+    "1. The old server is stopped and your profile is backed up to this PC.\n" +
+    "2. The new server gets the same machine type and disk size; the disk is copied into the new project (no upload). If that is not possible, everything is uploaded from this PC (several hours).\n" +
+    (acc ? "3. Your browser opens once – sign in with " + acc + ".\n" : "") +
+    "\nThe old server is only switched off, never deleted. The new project needs a billing account.";
+  if (!(await ask(txt, { ok: "Switch server" }))) return;
+  const extra = ["-NewProject", proj]; if (acc) extra.push("-NewAccount", acc);
+  cloudRun("switchserver", "Switch server to " + proj, extra);
+};
+async function clPick() {
+  try { const st = await api("cloud/folder", { body: { pick: true } }); cloudApply(st); if (st.ready) toast("Tarkov Cloud folder: " + st.home, "good"); }
+  catch (e) { fail(e); }
+}
+$("#clPick").onclick = clPick; $("#clPick2").onclick = clPick;
+
+// ---------- settings ----------
+function clFillConfig(v) {
+  CL.cfg = v || {};
+  CL_KEYS.forEach(k => { const el = $("#cfg-" + k); if (el && document.activeElement !== el) el.value = CL.cfg[k] ?? ""; });
+  if (CL.cfg.DiskGB) $("#clDiskSub").textContent = `configured: ${CL.cfg.DiskGB} GB`;
+  $("#clSwFrom").textContent = (CL.cfg.Project || "–") + (CL.cfg.Account ? "  ·  " + CL.cfg.Account : "");
+}
+$("#clSave").onclick = async () => {
+  const values = {}; CL_KEYS.forEach(k => values[k] = $("#cfg-" + k).value);
+  try { cloudApply(await api("cloud/config", { body: { values } })); $("#clSaveMsg").textContent = "Saved ✓"; }
+  catch (e) { $("#clSaveMsg").textContent = "Could not save: " + e.message; }
+  setTimeout(() => $("#clSaveMsg").textContent = "", 3500);
+};
+
+// ---------- copy ----------
+async function clCopy(container, what) {
+  const lines = [...container.children].filter(d => !d.classList.contains("hide")).map(d => d.textContent.replace(/ /g, ""));
+  if (!lines.length) { toast("Nothing to copy yet"); return; }
+  try { await navigator.clipboard.writeText(lines.join("\r\n")); toast(`${what}: ${lines.length} lines copied – paste with Ctrl+V`, "good"); }
+  catch (e) { fail(e); }
+}
+$("#clCopyOut").onclick = () => clCopy(clOut, "Output");
+
+// ---------- server console ----------
+const clCon = $("#clConView");
+const CL_ANSI = { 30: "#5b6478", 31: "#f58c8c", 32: "#4cc38a", 33: "#f2c879", 34: "#7aa2f7", 35: "#e08cf0", 36: "#5cc8ff", 37: "#d6dbe4",
+                  90: "#7d869a", 91: "#ff9d9d", 92: "#7be3b0", 93: "#ffe08a", 94: "#9ab8ff", 95: "#f1a7ff", 96: "#8fe0ff", 97: "#ffffff" };
+function clConLine(raw) {
+  const d = document.createElement("div");
+  let color = null, bold = false, last = 0, m;
+  const re = /\x1B\[([0-9;]*)m/g;
+  const push = txt => { if (!txt) return; const sp = document.createElement("span"); sp.textContent = txt; if (color) sp.style.color = color; if (bold) sp.style.fontWeight = 700; d.appendChild(sp); };
+  while ((m = re.exec(raw))) {
+    push(raw.slice(last, m.index)); last = re.lastIndex;
+    for (const c of (m[1] || "0").split(";").map(Number)) { if (c === 0) { color = null; bold = false; } else if (c === 1) bold = true; else if (CL_ANSI[c]) color = CL_ANSI[c]; }
+  }
+  push(raw.slice(last).replace(/\x1B\[[0-9;?]*[A-Za-z]/g, ""));
+  if (!d.childNodes.length) d.textContent = " ";
+  if (!color && /\b(error|exception|failed)\b/i.test(raw)) d.style.color = "#f58c8c";
+  else if (!color && /\bwarn(ing)?\b/i.test(raw)) d.style.color = "#f2c879";
+  const f = $("#clConFilter").value.trim().toLowerCase();
+  if (f && !d.textContent.toLowerCase().includes(f)) d.classList.add("hide");
+  return d;
+}
+function clConState(state, text) { cdot($("#clConDot"), state === "live" ? "good" : state === "error" ? "bad" : ""); $("#clConTxt").textContent = text; }
+async function conConnectCl() {
+  const s = CL.status;
+  if (!s || s.vm !== "RUNNING") { clConState("off", "cloud server is off – start it with Play"); conStopCl(); return; }
+  if (CL.src === "spt" && s.mode !== "cloud") { clConState("off", "your SPT server runs on this PC – see its own console window"); conStopCl(); return; }
+  clCon.replaceChildren(); CL.conLive = true; clConState("wait", "connecting …");
+  try {
+    const r = await api("cloud/console", { body: { source: CL.src } });
+    if (r.state !== "live") { CL.conLive = false; clConState("off", "cloud server is off – start it with Play"); return; }
+    clConState("live", (CL.src === "headless" ? "Headless" : "SPT server") + " – live from " + r.ip);
+    clearInterval(CL.conTimer);
+    CL.conTimer = setInterval(async () => {
+      try {
+        const d = await api("cloud/console");
+        if (d.lines.length) {
+          const frag = document.createDocumentFragment(); d.lines.forEach(l => frag.appendChild(clConLine(l)));
+          clCon.appendChild(frag);
+          while (clCon.childElementCount > 8000) clCon.firstElementChild.remove();
+          if ($("#clConFollow").checked) clCon.scrollTop = clCon.scrollHeight;
+        }
+        if (!d.running && CL.conLive) { CL.conLive = false; clearInterval(CL.conTimer); clConState("error", "connection ended – click Reconnect"); }
+      } catch { }
+    }, 400);
+  } catch (e) { CL.conLive = false; clConState("error", e.message); }
+}
+function conStopCl() {
+  clearInterval(CL.conTimer);
+  if (CL.conLive) api("cloud/console", { body: { source: "stop" } }).catch(() => { });
+  CL.conLive = false;
+}
+$("#clSrc").onclick = e => { const b = e.target.closest("[data-src]"); if (!b) return; $$("#clSrc button").forEach(x => x.classList.toggle("on", x === b)); CL.src = b.dataset.src; conConnectCl(); };
+$("#clConReconnect").onclick = () => conConnectCl();
+$("#clConClear").onclick = () => clCon.replaceChildren();
+$("#clConFilter").oninput = () => { const f = $("#clConFilter").value.trim().toLowerCase(); [...clCon.children].forEach(d => d.classList.toggle("hide", !!f && !d.textContent.toLowerCase().includes(f))); };
+$("#clConCopy").onclick = () => clCopy(clCon, CL.src === "headless" ? "Headless log" : "SPT server log");
+
+// first look (header badge, finished-job toasts) without opening the tab
+setTimeout(() => cloudPoll(false), 1500);
+
+
+// ---------- closing ModStash while Tarkov Cloud runs ----------
+let closeAsking = false;
+function askCloseCloud(m) {
+  if (closeAsking) return;
+  closeAsking = true;
+  const back = document.createElement("div");
+  back.className = "ask-back";
+  const busy = m.busy ? `<p class="cc-busy">${icon("warn")}<span>Still working: <b>${esc(m.title)}</b> – it is cancelled if you close.</span></p>` : "";
+  back.innerHTML = `<div class="ask cc" role="dialog" aria-modal="true">
+    <div class="ask-head"><span class="ask-ico">${icon("cloud")}</span><h3>Your cloud server is still running</h3></div>
+    <div class="ask-body"><p>${m.tunnel ? "ModStash holds the tunnel your game uses to reach the server. " : ""}What should happen?</p>${busy}</div>
+    <div class="cc-opts">
+      <button class="cc-opt main" data-cc="keep">${icon("play")}<span><b>Keep playing</b><em>ModStash goes to the tray next to the clock – the tunnel stays open.</em></span></button>
+      <button class="cc-opt" data-cc="stop">${icon("stop")}<span><b>Stop cloud server and close</b><em>Saves your profile and switches the server off – no hourly cost.</em></span></button>
+      <button class="cc-opt" data-cc="now">${icon("x")}<span><b>Close anyway</b><em>The tunnel closes${m.tunnel ? " and your game loses the server" : ""}; the server switches itself off after a while.</em></span></button>
+    </div>
+    <div class="ask-foot"><button class="btn" data-cc="cancel">Cancel</button></div></div>`;
+  document.body.appendChild(back);
+  const done = v => {
+    back.remove(); closeAsking = false; document.removeEventListener("keydown", key, true);
+    if (v && v !== "cancel") host.postMessage("close:" + v);
+  };
+  const key = e => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); done("cancel"); } };
+  document.addEventListener("keydown", key, true);
+  back.onclick = e => { const b = e.target.closest("[data-cc]"); if (b) done(b.dataset.cc); else if (e.target === back) done("cancel"); };
+  setTimeout(() => back.querySelector(".cc-opt.main")?.focus(), 0);
+}
+$$("#page-cloud .cl-tile").forEach(t => { if (!t.title) t.title = [t.querySelector("b")?.textContent, t.querySelector("span")?.textContent].filter(Boolean).join(" – "); });
+
+$("#clMapCheck").onclick = async () => {
+  const b = $("#clMapCheck"); if (b.disabled) return;
+  b.disabled = true;
+  cloudView("control");
+  clLine(""); clLine("› Map data check   " + new Date().toLocaleTimeString(), "l-head");
+  clLine("Asking the SPT server for the map data the game loads … (can take a minute)", "", CL_COL.Cyan);
+  try { const r = await api("cloud/mapcheck", { body: {} }); r.lines.forEach(l => clLine(l, "", /^\S/.test(l) ? CL_COL.Green : CL_COL.Gray)); clLine("Done", "l-ok"); }
+  catch (e) { clLine(e.message, "l-err"); }
+  finally { b.disabled = CL.busy; }
+};
+     
