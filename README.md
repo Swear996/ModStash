@@ -64,7 +64,6 @@ Needs the .NET 10 SDK. The UI is plain HTML/JS/CSS in `Core/wwwroot` (embedded, 
 The browser extension is in `Extension`.
 
 The C# files were restored from the finished 3.8.1 program, so most comments are missing for now.
-The Tarkov Cloud code in `Core/CloudService.cs` is switched off in the public version, and its scripts are not included.
 
 ## About this project
 
