@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>ModStash</AssemblyName>
     <RootNamespace>SptModManager.App</RootNamespace>
-    <Version>3.2.1</Version>
+    <Version>3.8.1</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Product>ModStash – Mod Manager for SPT</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
