@@ -24,12 +24,6 @@ internal class HostForm : Form, IHostBridge
 
 	private const int Grip = 5;
 
-	private bool _closeOk;
-
-	private bool _stopping;
-
-	private NotifyIcon _tray;
-
 	private const int WM_NCLBUTTONDOWN = 161;
 
 	private const int HTCAPTION = 2;
@@ -90,157 +84,8 @@ internal class HostForm : Form, IHostBridge
 
 	private void OnClosing(object sender, FormClosingEventArgs e)
 	{
-		CloudService cloud = _server.Cloud;
-		if (!_closeOk && (cloud.Busy || cloud.TunnelOpen || cloud.VmRunning))
-		{
-			((CancelEventArgs)e).Cancel = true;
-			if (_stopping)
-			{
-				ToTray("Stopping the cloud server – ModStash closes by itself when it is off.");
-				return;
-			}
-			if (!Visible)
-			{
-				FromTray();
-			}
-			if (_web?.CoreWebView2 != null)
-			{
-				string text = JsonSerializer.Serialize(new
-				{
-					busy = cloud.Busy,
-					title = (cloud.Busy ? cloud.Title : null),
-					tunnel = cloud.TunnelOpen,
-					vm = cloud.VmRunning
-				});
-				try
-				{
-					_web.CoreWebView2.PostWebMessageAsString("askclose:" + text);
-					return;
-				}
-				catch
-				{
-				}
-			}
-			TaskDialogButton taskDialogButton = new TaskDialogButton("Keep playing (tray)");
-			TaskDialogButton taskDialogButton2 = new TaskDialogButton("Stop cloud server and close");
-			TaskDialogButton taskDialogButton3 = new TaskDialogButton("Close anyway");
-			TaskDialogPage taskDialogPage = new TaskDialogPage
-			{
-				Caption = "ModStash",
-				Icon = TaskDialogIcon.Information,
-				Heading = (cloud.Busy ? ("Tarkov Cloud is still working: " + cloud.Title) : "Your cloud server is still running"),
-				Text = (cloud.TunnelOpen ? "ModStash holds the tunnel your game uses to reach the server.\n\n" : "") + "Keep playing: ModStash goes to the tray next to the clock, the tunnel stays open.\nStop: switches the cloud server off (saves your profile), then closes.\nClose anyway: the tunnel closes; the server switches itself off after a while."
-			};
-			((Collection<TaskDialogButton>)taskDialogPage.Buttons).Add(taskDialogButton);
-			((Collection<TaskDialogButton>)taskDialogPage.Buttons).Add(taskDialogButton2);
-			((Collection<TaskDialogButton>)taskDialogPage.Buttons).Add(taskDialogButton3);
-			((Collection<TaskDialogButton>)taskDialogPage.Buttons).Add(TaskDialogButton.Cancel);
-			taskDialogPage.DefaultButton = taskDialogButton;
-			taskDialogPage.AllowCancel = true;
-			TaskDialogPage page = taskDialogPage;
-			TaskDialogButton taskDialogButton4 = TaskDialog.ShowDialog(this, page);
-			if (taskDialogButton4 == taskDialogButton)
-			{
-				ToTray("Still running here – the tunnel stays open while you play. Double-click to open.");
-			}
-			else if (taskDialogButton4 == taskDialogButton2)
-			{
-				StopAndClose();
-			}
-			else if (taskDialogButton4 == taskDialogButton3)
-			{
-				_closeOk = true;
-				BeginInvoke(Close);
-			}
-		}
-		else
-		{
-			if (_tray != null)
-			{
-				_tray.Visible = false;
-			}
-			Program.SaveSettings(_settings);
-			_server.Dispose();
-		}
-	}
-
-	private async Task StopAndClose()
-	{
-		_stopping = true;
-		CloudService c = _server.Cloud;
-		ToTray("Stopping the cloud server (saves your profile) – ModStash closes when it is off.");
-		try
-		{
-			if (c.Busy)
-			{
-				c.Cancel();
-				await Task.Delay(1500);
-			}
-			await c.RunAndWait("stop", "Stop", TimeSpan.FromMinutes(10L));
-		}
-		catch (Exception ex)
-		{
-			Program.WriteLog("cloud stop: " + ex.Message);
-		}
-		_closeOk = true;
-		BeginInvoke(Close);
-	}
-
-	private void ToTray(string tip)
-	{
-		if (_tray == null)
-		{
-			_tray = new NotifyIcon
-			{
-				Icon = (Icon ?? SystemIcons.Application),
-				Text = "ModStash – Tarkov Cloud running"
-			};
-			ContextMenuStrip contextMenuStrip = new ContextMenuStrip();
-			contextMenuStrip.Items.Add("Open ModStash", null, (object? s, EventArgs e) =>
-			{
-				FromTray();
-			});
-			contextMenuStrip.Items.Add("Stop cloud server and exit", null, (object? s, EventArgs e) =>
-			{
-				if (!_stopping)
-				{
-					StopAndClose();
-				}
-			});
-			contextMenuStrip.Items.Add("Exit (close the tunnel)", null, (object? s, EventArgs e) =>
-			{
-				_closeOk = true;
-				Close();
-			});
-			_tray.ContextMenuStrip = contextMenuStrip;
-			_tray.DoubleClick += (object? s, EventArgs e) =>
-			{
-				FromTray();
-			};
-		}
-		_tray.Visible = true;
-		Hide();
-		try
-		{
-			_tray.ShowBalloonTip(4000, "ModStash", tip, ToolTipIcon.Info);
-		}
-		catch
-		{
-		}
-	}
-
-	private void FromTray()
-	{
-		Show();
-		if (WindowState == FormWindowState.Minimized)
-		{
-			WindowState = FormWindowState.Normal;
-		}
-		Activate();
-		if (_tray != null && !_stopping)
-		{
-			_tray.Visible = false;
-		}
+		Program.SaveSettings(_settings);
+		_server.Dispose();
 	}
 
 	private async Task InitWeb()
@@ -355,35 +200,11 @@ internal class HostForm : Form, IHostBridge
 				break;
 			}
 			break;
-		case 10:
-			switch (msg[6])
-			{
-			case 'k':
-				if (msg == "close:keep")
-				{
-					ToTray("Still running here – the tunnel stays open while you play. Double-click to open.");
-				}
-				break;
-			case 's':
-				if (msg == "close:stop" && !_stopping)
-				{
-					StopAndClose();
-				}
-				break;
-			}
-			break;
 		case 4:
 			if (msg == "drag" && WindowState != FormWindowState.Maximized)
 			{
 				ReleaseCapture();
 				SendMessage(Handle, 161, 2, IntPtr.Zero);
-			}
-			break;
-		case 9:
-			if (msg == "close:now")
-			{
-				_closeOk = true;
-				BeginInvoke(Close);
 			}
 			break;
 		case 6:
