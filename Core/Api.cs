@@ -1,552 +1,1094 @@
-using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http;
-using System.Text.Json;
+using System.Net;
 using System.Text.Json.Serialization;
-using System.Threading;
+using System.Text.Json;
 using System.Threading.Tasks;
+using System.Threading;
+using System;
 
-namespace SptModManager.Core
+namespace SptModManager.Core;
+
+public class SpModApi
 {
-    // ---------- what sp-mod.com (Forge API v0) returns ----------
+	public const string Site = "https://sp-mod.com";
 
-    public class ApiMod
-    {
-        [JsonPropertyName("id")] public int Id { get; set; }
-        [JsonPropertyName("guid")] public string Guid { get; set; }
-        [JsonPropertyName("name")] public string Name { get; set; }
-        [JsonPropertyName("slug")] public string Slug { get; set; }
-        [JsonPropertyName("teaser")] public string Teaser { get; set; }
-        [JsonPropertyName("description")] public string Description { get; set; }
-        [JsonPropertyName("thumbnail")] public string Thumbnail { get; set; }
-        [JsonPropertyName("downloads")] public long Downloads { get; set; }
-        [JsonPropertyName("endorsements_count")] public long Endorsements { get; set; }
-        [JsonPropertyName("favourites_count")] public long Favourites { get; set; }
-        [JsonPropertyName("detail_url")] public string DetailUrl { get; set; }
-        [JsonPropertyName("fika_compatibility")] public bool? Fika { get; set; }
-        [JsonPropertyName("cheat_notice")] public bool CheatNotice { get; set; }
-        [JsonPropertyName("contains_ads")] public bool ContainsAds { get; set; }
-        [JsonPropertyName("updated_at")] public DateTime? UpdatedAt { get; set; }
-        [JsonPropertyName("published_at")] public DateTime? PublishedAt { get; set; }
-        [JsonPropertyName("owner")] public ApiUser Owner { get; set; }
-        [JsonPropertyName("category")] public ApiCategory Category { get; set; }
-        [JsonPropertyName("category_id")] public int? CategoryId { get; set; }
-        [JsonPropertyName("featured")] public bool Featured { get; set; }
-        [JsonPropertyName("versions")] public List<ApiVersion> Versions { get; set; }
+	private static readonly string Base = Environment.GetEnvironmentVariable("SPMOD_API") ?? "https://sp-mod.com/api/v0";
 
-        public string Author => Owner?.Name ?? "";
-        public string Page => DetailUrl ?? $"{SpModApi.Site}/mod/{Id}/{Slug}";
-    }
+	private readonly HttpClient _http;
 
-    public class ApiUser { [JsonPropertyName("name")] public string Name { get; set; } }
-    public class ApiCategory
-    {
-        [JsonPropertyName("id")] public int Id { get; set; }
-        [JsonPropertyName("title")] public string Title { get; set; }
-        [JsonPropertyName("slug")] public string Slug { get; set; }
-    }
+	private static readonly JsonSerializerOptions Json = new JsonSerializerOptions
+	{
+		PropertyNameCaseInsensitive = true
+	};
 
-    public class ApiAddon
-    {
-        [JsonPropertyName("id")] public int Id { get; set; }
-        [JsonPropertyName("name")] public string Name { get; set; }
-        [JsonPropertyName("slug")] public string Slug { get; set; }
-        [JsonPropertyName("teaser")] public string Teaser { get; set; }
-        [JsonPropertyName("description")] public string Description { get; set; }
-        [JsonPropertyName("thumbnail")] public string Thumbnail { get; set; }
-        [JsonPropertyName("downloads")] public long Downloads { get; set; }
-        [JsonPropertyName("detail_url")] public string DetailUrl { get; set; }
-        [JsonPropertyName("contains_ads")] public bool ContainsAds { get; set; }
-        [JsonPropertyName("mod_id")] public int? ModId { get; set; }
-        [JsonPropertyName("is_detached")] public bool Detached { get; set; }
-        [JsonPropertyName("updated_at")] public DateTime? UpdatedAt { get; set; }
-        [JsonPropertyName("published_at")] public DateTime? PublishedAt { get; set; }
-        [JsonPropertyName("owner")] public ApiUser Owner { get; set; }
-        [JsonPropertyName("mod")] public ApiMod Mod { get; set; }
-    }
+	private static readonly SemaphoreSlim Gate = new SemaphoreSlim(3, 3);
 
-    public class ApiAddonVersion
-    {
-        [JsonPropertyName("id")] public int Id { get; set; }
-        [JsonPropertyName("version")] public string Version { get; set; }
-        [JsonPropertyName("description")] public string Description { get; set; }
-        [JsonPropertyName("link")] public string Link { get; set; }
-        [JsonPropertyName("content_length")] public long? ContentLength { get; set; }
-        [JsonPropertyName("mod_version_constraint")] public string ModConstraint { get; set; }
-        [JsonPropertyName("published_at")] public DateTime? PublishedAt { get; set; }
-    }
+	private static DateTime _pauseUntil = DateTime.MinValue;
 
-    public class ApiVersion
-    {
-        [JsonPropertyName("id")] public int Id { get; set; }
-        [JsonPropertyName("version")] public string Version { get; set; }
-        [JsonPropertyName("description")] public string Description { get; set; }
-        [JsonPropertyName("link")] public string Link { get; set; }
-        [JsonPropertyName("content_length")] public long? ContentLength { get; set; }
-        [JsonPropertyName("spt_version_constraint")] public string SptConstraint { get; set; }
-        [JsonPropertyName("fika_compatibility")] public string Fika { get; set; }
-        [JsonPropertyName("published_at")] public DateTime? PublishedAt { get; set; }
-        [JsonPropertyName("downloads")] public long Downloads { get; set; }
-        [JsonPropertyName("spt_versions")] public List<string> SptVersions { get; set; }
-    }
+	private static readonly object PauseLock = new object();
 
-    public class ApiDependency
-    {
-        [JsonPropertyName("id")] public int Id { get; set; }
-        [JsonPropertyName("guid")] public string Guid { get; set; }
-        [JsonPropertyName("name")] public string Name { get; set; }
-        [JsonPropertyName("slug")] public string Slug { get; set; }
-        [JsonPropertyName("latest_compatible_version")] public ApiVersion LatestCompatible { get; set; }
-        [JsonPropertyName("conflict")] public bool Conflict { get; set; }
-        [JsonPropertyName("dependencies")] public List<ApiDependency> Dependencies { get; set; }
-    }
+	public Action<string> Retrying;
 
-    public class ApiUpdate
-    {
-        public string Guid, Name, CurrentVersion, NewVersion, Link, Reason;
-        public int ModId;
-        public long? Size;
-    }
+	private const long SegmentMin = 25165824L;
 
-    public class ApiPage<T>
-    {
-        public List<T> Items = new List<T>();
-        public int Page, LastPage, Total;
-    }
+	private const int Segments = 8;
 
-    public class ApiException : Exception { public ApiException(string m, Exception inner = null) : base(m, inner) { } }
+	private const long PieceSize = 8388608L;
 
-    /// <summary>Client for sp-mod.com (runs The Forge, public API v0, no account needed).</summary>
-    public partial class SpModApi
-    {
-        public const string Site = "https://sp-mod.com";
-        private static readonly string Base = Environment.GetEnvironmentVariable("SPMOD_API") ?? (Site + "/api/v0");
-        private readonly HttpClient _http;
-        private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+	public static string Throttled
+	{
+		get
+		{
+			if (!(DateTime.UtcNow < _pauseUntil))
+			{
+				return null;
+			}
+			return "sp-mod.com asked us to slow down - waiting a moment ...";
+		}
+	}
 
-        public SpModApi(string userAgent = "SPT-Mod-Manager/1.0")
-        {
-            var handler = new HttpClientHandler { AllowAutoRedirect = true, MaxAutomaticRedirections = 10, AutomaticDecompression = DecompressionMethods.All };
-            _http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(30) };
-            _http.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent);
-            _http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-        }
+	public List<string> FailedChecks { get; } = new List<string>();
 
-        // sp-mod.com rate-limits (HTTP 429). All API calls share one gate: at most 3 at a time, and after a 429
-        // everyone waits until the time the server asked for, instead of hammering it and failing.
-        private static readonly SemaphoreSlim Gate = new SemaphoreSlim(3, 3);
-        private static DateTime _pauseUntil = DateTime.MinValue;
-        private static readonly object PauseLock = new object();
-        /// <summary>Set while ModStash is waiting because sp-mod.com asked it to slow down (shown in the UI).</summary>
-        public static string Throttled => DateTime.UtcNow < _pauseUntil ? "sp-mod.com asked us to slow down - waiting a moment ..." : null;
+	public SpModApi(string userAgent = "SPT-Mod-Manager/1.0")
+	{
+		HttpClientHandler handler = new HttpClientHandler
+		{
+			AllowAutoRedirect = true,
+			MaxAutomaticRedirections = 10,
+			AutomaticDecompression = DecompressionMethods.All
+		};
+		_http = new HttpClient(handler)
+		{
+			Timeout = TimeSpan.FromHours(3)
+		};
+		_http.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent);
+		_http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+	}
 
-        private static TimeSpan RetryAfter(HttpResponseMessage res, int attempt)
-        {
-            var ra = res.Headers.RetryAfter;
-            TimeSpan wait = ra?.Delta ?? (ra?.Date is DateTimeOffset d ? d - DateTimeOffset.UtcNow : TimeSpan.Zero);
-            if (wait <= TimeSpan.Zero) wait = TimeSpan.FromSeconds(5 * (attempt + 1));
-            if (wait > TimeSpan.FromSeconds(60)) wait = TimeSpan.FromSeconds(60);
-            return wait;
-        }
+	private static TimeSpan RetryAfter(HttpResponseMessage res, int attempt)
+	{
+		RetryConditionHeaderValue retryAfter = res.Headers.RetryAfter;
+		TimeSpan? timeSpan = retryAfter?.Delta;
+		TimeSpan timeSpan2;
+		if (!timeSpan.HasValue)
+		{
+			DateTimeOffset? dateTimeOffset = retryAfter?.Date;
+			timeSpan2 = ((!dateTimeOffset.HasValue) ? TimeSpan.Zero : (dateTimeOffset.GetValueOrDefault() - DateTimeOffset.UtcNow));
+		}
+		else
+		{
+			timeSpan2 = timeSpan.GetValueOrDefault();
+		}
+		TimeSpan timeSpan3 = timeSpan2;
+		if (timeSpan3 <= TimeSpan.Zero)
+		{
+			timeSpan3 = TimeSpan.FromSeconds(5 * (attempt + 1));
+		}
+		if (timeSpan3 > TimeSpan.FromSeconds(60L))
+		{
+			timeSpan3 = TimeSpan.FromSeconds(60L);
+		}
+		return timeSpan3;
+	}
 
-        private async Task<JsonElement> Get(string path, CancellationToken ct)
-        {
-            Exception last = null;
-            for (int attempt = 0; attempt < 6; attempt++)
-            {
-                TimeSpan pause;
-                lock (PauseLock) pause = _pauseUntil - DateTime.UtcNow;
-                if (pause > TimeSpan.Zero) await Task.Delay(pause, ct).ConfigureAwait(false);
+	private async Task<JsonElement> Get(string path, CancellationToken ct)
+	{
+		Exception last = null;
+		for (int attempt = 0; attempt < 6; attempt++)
+		{
+			TimeSpan timeSpan;
+			lock (PauseLock)
+			{
+				timeSpan = _pauseUntil - DateTime.UtcNow;
+			}
+			if (timeSpan > TimeSpan.Zero)
+			{
+				await Task.Delay(timeSpan, ct).ConfigureAwait(continueOnCapturedContext: false);
+			}
+			await Gate.WaitAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
+			try
+			{
+				using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, Base + path);
+				using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+				cts.CancelAfter(TimeSpan.FromSeconds(40L));
+				using HttpResponseMessage res = await _http.SendAsync(req, cts.Token).ConfigureAwait(continueOnCapturedContext: false);
+				if (res.StatusCode == HttpStatusCode.TooManyRequests)
+				{
+					TimeSpan timeSpan2 = RetryAfter(res, attempt);
+					lock (PauseLock)
+					{
+						DateTime dateTime = DateTime.UtcNow + timeSpan2;
+						if (dateTime > _pauseUntil)
+						{
+							_pauseUntil = dateTime;
+						}
+					}
+					last = new ApiException($"sp-mod.com is busy (too many requests). Try again in {(int)Math.Ceiling(timeSpan2.TotalSeconds)} seconds.");
+					continue;
+				}
+				string json = await res.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(continueOnCapturedContext: false);
+				if (res.StatusCode >= HttpStatusCode.InternalServerError)
+				{
+					last = new ApiException($"sp-mod.com is not responding ({(int)res.StatusCode}).");
+					await Task.Delay(800 * (attempt + 1), ct);
+					continue;
+				}
+				JsonElement rootElement;
+				try
+				{
+					rootElement = JsonDocument.Parse(json).RootElement;
+				}
+				catch (Exception inner)
+				{
+					throw new ApiException($"Unexpected answer from sp-mod.com ({(int)res.StatusCode}).", inner);
+				}
+				JsonElement value2;
+				if (rootElement.TryGetProperty("success", out var value) && value.ValueKind == JsonValueKind.False)
+				{
+					throw new ApiException(rootElement.TryGetProperty("message", out value2) ? value2.GetString() : "Error from sp-mod.com");
+				}
+				return rootElement;
+			}
+			catch (ApiException)
+			{
+				throw;
+			}
+			catch (OperationCanceledException) when (ct.IsCancellationRequested)
+			{
+				throw;
+			}
+			catch (Exception ex3)
+			{
+				last = ex3;
+				await Task.Delay(800 * (attempt + 1), ct);
+			}
+			finally
+			{
+				Gate.Release();
+			}
+		}
+		if (last is ApiException ex4)
+		{
+			throw ex4;
+		}
+		throw new ApiException("Cannot reach sp-mod.com: " + last?.Message, last);
+	}
 
-                await Gate.WaitAsync(ct).ConfigureAwait(false);
-                try
-                {
-                    using var req = new HttpRequestMessage(HttpMethod.Get, Base + path);
-                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    cts.CancelAfter(TimeSpan.FromSeconds(40));
-                    using var res = await _http.SendAsync(req, cts.Token).ConfigureAwait(false);
-                    if ((int)res.StatusCode == 429)
-                    {
-                        var wait = RetryAfter(res, attempt);
-                        lock (PauseLock) { var until = DateTime.UtcNow + wait; if (until > _pauseUntil) _pauseUntil = until; }
-                        last = new ApiException($"sp-mod.com is busy (too many requests). Try again in {(int)Math.Ceiling(wait.TotalSeconds)} seconds.");
-                        continue;   // waits at the top of the loop
-                    }
-                    string body = await res.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
-                    if ((int)res.StatusCode >= 500) { last = new ApiException($"sp-mod.com is not responding ({(int)res.StatusCode})."); await Task.Delay(800 * (attempt + 1), ct); continue; }
-                    JsonElement root;
-                    try { root = JsonDocument.Parse(body).RootElement; }
-                    catch (Exception e) { throw new ApiException($"Unexpected answer from sp-mod.com ({(int)res.StatusCode}).", e); }
-                    if (root.TryGetProperty("success", out var ok) && ok.ValueKind == JsonValueKind.False)
-                        throw new ApiException(root.TryGetProperty("message", out var m) ? m.GetString() : "Error from sp-mod.com");
-                    return root;
-                }
-                catch (ApiException) { throw; }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception e) { last = e; await Task.Delay(800 * (attempt + 1), ct); }
-                finally { Gate.Release(); }
-            }
-            if (last is ApiException ae) throw ae;
-            throw new ApiException("Cannot reach sp-mod.com: " + last?.Message, last);
-        }
+	private static T As<T>(JsonElement e)
+	{
+		return e.Deserialize<T>(Json);
+	}
 
-        private static T As<T>(JsonElement e) => e.Deserialize<T>(Json);
+	private static ApiPage<T> PageOf<T>(JsonElement root)
+	{
+		ApiPage<T> apiPage = new ApiPage<T>();
+		if (root.TryGetProperty("data", out var value) && value.ValueKind == JsonValueKind.Array)
+		{
+			foreach (JsonElement item in value.EnumerateArray())
+			{
+				apiPage.Items.Add(As<T>(item));
+			}
+		}
+		if (root.TryGetProperty("meta", out var value2))
+		{
+			apiPage.Page = ((!value2.TryGetProperty("current_page", out var value3)) ? 1 : value3.GetInt32());
+			apiPage.LastPage = ((!value2.TryGetProperty("last_page", out var value4)) ? 1 : value4.GetInt32());
+			apiPage.Total = (value2.TryGetProperty("total", out var value5) ? value5.GetInt32() : apiPage.Items.Count);
+		}
+		return apiPage;
+	}
 
-        private static ApiPage<T> PageOf<T>(JsonElement root)
-        {
-            var p = new ApiPage<T>();
-            if (root.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Array)
-                foreach (var x in d.EnumerateArray()) p.Items.Add(As<T>(x));
-            if (root.TryGetProperty("meta", out var meta))
-            {
-                p.Page = meta.TryGetProperty("current_page", out var a) ? a.GetInt32() : 1;
-                p.LastPage = meta.TryGetProperty("last_page", out var b) ? b.GetInt32() : 1;
-                p.Total = meta.TryGetProperty("total", out var c) ? c.GetInt32() : p.Items.Count;
-            }
-            return p;
-        }
+	private static string Q(string s)
+	{
+		return Uri.EscapeDataString(s ?? "");
+	}
 
-        private static string Q(string s) => Uri.EscapeDataString(s ?? "");
+	public async Task<ApiPage<ApiMod>> Search(string query, string sptVersion, string sort, int page, int perPage = 30, CancellationToken ct = default(CancellationToken), int categoryId = 0, bool fikaOnly = false, bool withVersions = false)
+	{
+		string text = $"/mods?per_page={perPage}&page={page}";
+		if (withVersions)
+		{
+			text += "&include=versions,category";
+		}
+		if (categoryId > 0)
+		{
+			text = text + "&filter%5Bcategory_id%5D=" + categoryId;
+		}
+		if (fikaOnly)
+		{
+			text += "&filter%5Bfika_compatibility%5D=1";
+		}
+		if (!string.IsNullOrWhiteSpace(query))
+		{
+			text = text + "&query=" + Q(query.Trim());
+		}
+		if (!string.IsNullOrWhiteSpace(sptVersion))
+		{
+			text = text + "&filter%5Bspt_version%5D=" + Q(sptVersion);
+		}
+		if (!string.IsNullOrWhiteSpace(sort))
+		{
+			text = text + "&sort=" + Q(sort);
+		}
+		return PageOf<ApiMod>(await Get(text, ct));
+	}
 
-        /// <summary>sort: "-downloads", "-updated_at", "-created_at", "name"</summary>
-        public async Task<ApiPage<ApiMod>> Search(string query, string sptVersion, string sort, int page, int perPage = 30, CancellationToken ct = default,
-            int categoryId = 0, bool fikaOnly = false, bool withVersions = false)
-        {
-            var url = $"/mods?per_page={perPage}&page={page}";
-            if (withVersions) url += "&include=versions,category";
-            if (categoryId > 0) url += "&filter%5Bcategory_id%5D=" + categoryId;
-            if (fikaOnly) url += "&filter%5Bfika_compatibility%5D=1";
-            if (!string.IsNullOrWhiteSpace(query)) url += "&query=" + Q(query.Trim());
-            if (!string.IsNullOrWhiteSpace(sptVersion)) url += "&filter%5Bspt_version%5D=" + Q(sptVersion);
-            if (!string.IsNullOrWhiteSpace(sort)) url += "&sort=" + Q(sort);
-            return PageOf<ApiMod>(await Get(url, ct));
-        }
+	public async Task<ApiMod> Mod(int id, CancellationToken ct = default(CancellationToken))
+	{
+		return As<ApiMod>((await Get($"/mod/{id}", ct)).GetProperty("data"));
+	}
 
-        public async Task<ApiMod> Mod(int id, CancellationToken ct = default)
-            => As<ApiMod>((await Get($"/mod/{id}", ct)).GetProperty("data"));
+	public async Task<ApiAddon> Addon(int id, CancellationToken ct = default(CancellationToken))
+	{
+		return As<ApiAddon>((await Get($"/addon/{id}", ct)).GetProperty("data"));
+	}
 
-        public async Task<ApiAddon> Addon(int id, CancellationToken ct = default)
-            => As<ApiAddon>((await Get($"/addon/{id}", ct)).GetProperty("data"));
+	public async Task<List<ApiMod>> ModsByGuid(IEnumerable<string> guids, CancellationToken ct = default(CancellationToken))
+	{
+		List<ApiMod> all = new List<ApiMod>();
+		foreach (string[] item in guids.Where((string g) => !string.IsNullOrWhiteSpace(g)).Distinct(StringComparer.OrdinalIgnoreCase).Chunk(40))
+		{
+			ApiPage<ApiMod> apiPage = PageOf<ApiMod>(await Get("/mods?per_page=100&include=category&filter%5Bguid%5D=" + Q(string.Join(",", item)), ct));
+			all.AddRange(apiPage.Items);
+		}
+		return all;
+	}
 
-        public async Task<List<ApiMod>> ModsByGuid(IEnumerable<string> guids, CancellationToken ct = default)
-        {
-            var all = new List<ApiMod>();
-            foreach (var chunk in guids.Where(g => !string.IsNullOrWhiteSpace(g)).Distinct(StringComparer.OrdinalIgnoreCase).Chunk(40))
-            {
-                var p = PageOf<ApiMod>(await Get($"/mods?per_page=100&include=category&filter%5Bguid%5D={Q(string.Join(",", chunk))}", ct));
-                all.AddRange(p.Items);
-            }
-            return all;
-        }
+	public async Task<List<ApiVersion>> Versions(int modId, string sptVersion = null, CancellationToken ct = default(CancellationToken))
+	{
+		List<ApiVersion> list = new List<ApiVersion>();
+		for (int page = 1; page <= 10; page++)
+		{
+			string text = $"/mod/{modId}/versions?per_page=50&page={page}&sort=-version";
+			if (!string.IsNullOrWhiteSpace(sptVersion))
+			{
+				text = text + "&filter%5Bspt_version%5D=" + Q(sptVersion);
+			}
+			ApiPage<ApiVersion> apiPage = PageOf<ApiVersion>(await Get(text, ct));
+			list.AddRange(apiPage.Items);
+			if (apiPage.Page >= apiPage.LastPage)
+			{
+				break;
+			}
+		}
+		return list;
+	}
 
-        /// <summary>All versions, newest first. With sptVersion: only the ones made for it.</summary>
-        public async Task<List<ApiVersion>> Versions(int modId, string sptVersion = null, CancellationToken ct = default)
-        {
-            var list = new List<ApiVersion>();
-            for (int page = 1; page <= 10; page++)
-            {
-                var url = $"/mod/{modId}/versions?per_page=50&page={page}&sort=-version";
-                if (!string.IsNullOrWhiteSpace(sptVersion)) url += "&filter%5Bspt_version%5D=" + Q(sptVersion);
-                var p = PageOf<ApiVersion>(await Get(url, ct));
-                list.AddRange(p.Items);
-                if (p.Page >= p.LastPage) break;
-            }
-            return list;
-        }
+	public async Task<List<ApiDependency>> Dependencies(string guid, string version, string sptVersion, CancellationToken ct = default(CancellationToken))
+	{
+		JsonElement jsonElement = await Get("/mods/dependencies?mods=" + Q(guid + ":" + version) + "&spt_version=" + Q(sptVersion), ct);
+		List<ApiDependency> list = new List<ApiDependency>();
+		if (jsonElement.TryGetProperty("data", out var value) && value.ValueKind == JsonValueKind.Object)
+		{
+			foreach (JsonProperty item in value.EnumerateObject())
+			{
+				if (item.Value.ValueKind != JsonValueKind.Array)
+				{
+					continue;
+				}
+				foreach (JsonElement item2 in item.Value.EnumerateArray())
+				{
+					list.Add(As<ApiDependency>(item2));
+				}
+			}
+		}
+		return Flatten(list);
+	}
 
-        /// <summary>Everything this mod version needs (recursive), each with the newest version made for sptVersion.</summary>
-        public async Task<List<ApiDependency>> Dependencies(string guid, string version, string sptVersion, CancellationToken ct = default)
-        {
-            var root = await Get($"/mods/dependencies?mods={Q(guid + ":" + version)}&spt_version={Q(sptVersion)}", ct);
-            var res = new List<ApiDependency>();
-            if (root.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Object)
-                foreach (var p in d.EnumerateObject())
-                    if (p.Value.ValueKind == JsonValueKind.Array)
-                        foreach (var x in p.Value.EnumerateArray()) res.Add(As<ApiDependency>(x));
-            return Flatten(res);
-        }
+	public async Task<Dictionary<string, List<ApiDependency>>> DependenciesMany(IEnumerable<(string guid, string version)> mods, string sptVersion, CancellationToken ct = default(CancellationToken))
+	{
+		Dictionary<string, List<ApiDependency>> res = new Dictionary<string, List<ApiDependency>>(StringComparer.OrdinalIgnoreCase);
+		foreach ((string, string)[] chunk in mods.Where(((string guid, string version) m) => !string.IsNullOrEmpty(m.guid) && !string.IsNullOrEmpty(m.version)).Distinct().Chunk(40))
+		{
+			JsonElement jsonElement = await Get("/mods/dependencies?mods=" + Q(string.Join(",", chunk.Select(((string guid, string version) m) => m.guid + ":" + m.version))) + "&spt_version=" + Q(sptVersion), ct);
+			(string, string)[] array = chunk;
+			for (int num = 0; num < array.Length; num++)
+			{
+				(string, string) tuple = array[num];
+				res[tuple.Item1 + ":" + tuple.Item2] = new List<ApiDependency>();
+			}
+			if (!jsonElement.TryGetProperty("data", out var value) || value.ValueKind != JsonValueKind.Object)
+			{
+				continue;
+			}
+			foreach (JsonProperty item in value.EnumerateObject())
+			{
+				if (item.Value.ValueKind == JsonValueKind.Array)
+				{
+					res[item.Name] = (from x in item.Value.EnumerateArray()
+						select As<ApiDependency>(x) into x
+						where x?.Guid != null
+						select x).ToList();
+				}
+			}
+		}
+		return res;
+	}
 
-        /// <summary>Direct dependencies of many mods in one request: key "guid:version".</summary>
-        public async Task<Dictionary<string, List<ApiDependency>>> DependenciesMany(IEnumerable<(string guid, string version)> mods, string sptVersion, CancellationToken ct = default)
-        {
-            var res = new Dictionary<string, List<ApiDependency>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var chunk in mods.Where(m => !string.IsNullOrEmpty(m.guid) && !string.IsNullOrEmpty(m.version)).Distinct().Chunk(40))
-            {
-                var root = await Get($"/mods/dependencies?mods={Q(string.Join(",", chunk.Select(m => m.guid + ":" + m.version)))}&spt_version={Q(sptVersion)}", ct);
-                foreach (var m in chunk) res[m.guid + ":" + m.version] = new List<ApiDependency>();
-                if (root.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Object)
-                    foreach (var p in d.EnumerateObject())
-                        if (p.Value.ValueKind == JsonValueKind.Array)
-                            res[p.Name] = p.Value.EnumerateArray().Select(x => As<ApiDependency>(x)).Where(x => x?.Guid != null).ToList();
-            }
-            return res;
-        }
+	private static List<ApiDependency> Flatten(List<ApiDependency> deps)
+	{
+		Dictionary<string, ApiDependency> seen = new Dictionary<string, ApiDependency>(StringComparer.OrdinalIgnoreCase);
+		Walk(deps);
+		return seen.Values.ToList();
+		void Walk(IEnumerable<ApiDependency> list)
+		{
+			foreach (ApiDependency item in list ?? Enumerable.Empty<ApiDependency>())
+			{
+				if (item != null && item.Guid != null && !seen.ContainsKey(item.Guid))
+				{
+					seen[item.Guid] = item;
+					Walk(item.Dependencies);
+				}
+			}
+		}
+	}
 
-        private static List<ApiDependency> Flatten(List<ApiDependency> deps)
-        {
-            var seen = new Dictionary<string, ApiDependency>(StringComparer.OrdinalIgnoreCase);
-            void Walk(IEnumerable<ApiDependency> list)
-            {
-                foreach (var d in list ?? Enumerable.Empty<ApiDependency>())
-                {
-                    if (d?.Guid == null || seen.ContainsKey(d.Guid)) continue;
-                    seen[d.Guid] = d;
-                    Walk(d.Dependencies);
-                }
-            }
-            Walk(deps);
-            return seen.Values.ToList();
-        }
+	public async Task<(List<ApiUpdate> updates, List<ApiUpdate> upToDate, List<ApiUpdate> incompatible, List<ApiUpdate> blocked)> Updates(IDictionary<string, string> installed, string sptVersion, CancellationToken ct = default(CancellationToken))
+	{
+		List<ApiUpdate> ups = new List<ApiUpdate>();
+		List<ApiUpdate> ok = new List<ApiUpdate>();
+		List<ApiUpdate> bad = new List<ApiUpdate>();
+		List<ApiUpdate> blocked = new List<ApiUpdate>();
+		FailedChecks.Clear();
+		foreach (KeyValuePair<string, string>[] item in installed.Where((KeyValuePair<string, string> kv) => !string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value)).Chunk(40))
+		{
+			List<KeyValuePair<string, string>> safe = item.Where((KeyValuePair<string, string> kv) => kv.Key.IndexOfAny(new char[2] { ',', ':' }) < 0 && kv.Value.IndexOfAny(new char[2] { ',', ':' }) < 0).ToList();
+			if (safe.Count == 0)
+			{
+				continue;
+			}
+			string s = string.Join(",", safe.Select((KeyValuePair<string, string> kv) => kv.Key.Trim() + ":" + kv.Value.Trim()));
+			JsonElement jsonElement;
+			try
+			{
+				jsonElement = await Get("/mods/updates?mods=" + Q(s) + "&spt_version=" + Q(sptVersion), ct);
+			}
+			catch (OperationCanceledException)
+			{
+				throw;
+			}
+			catch (Exception ex2)
+			{
+				FailedChecks.Add(ex2.Message + " (" + string.Join(", ", safe.Take(3).Select((KeyValuePair<string, string> kv) =>
+				{
+					KeyValuePair<string, string> keyValuePair = kv;
+					return keyValuePair.Key;
+				})) + " …)");
+				continue;
+			}
+			if (!jsonElement.TryGetProperty("data", out var value))
+			{
+				continue;
+			}
+			if (value.TryGetProperty("updates", out var value2))
+			{
+				foreach (JsonElement item2 in value2.EnumerateArray())
+				{
+					ups.Add(ReadUpdate(item2));
+				}
+			}
+			if (value.TryGetProperty("blocked_updates", out var value3))
+			{
+				foreach (JsonElement item3 in value3.EnumerateArray())
+				{
+					blocked.Add(ReadUpdate(item3));
+				}
+			}
+			if (value.TryGetProperty("up_to_date", out var value4))
+			{
+				foreach (JsonElement item4 in value4.EnumerateArray())
+				{
+					ok.Add(ReadFlat(item4));
+				}
+			}
+			if (!value.TryGetProperty("incompatible_with_spt", out var value5))
+			{
+				continue;
+			}
+			foreach (JsonElement item5 in value5.EnumerateArray())
+			{
+				bad.Add(item5.TryGetProperty("current_version", out var _) ? ReadUpdate(item5) : ReadFlat(item5));
+			}
+		}
+		return (updates: ups, upToDate: ok, incompatible: bad, blocked: blocked);
+	}
 
-        /// <summary>Update check for installed mods (guid -> installed version).</summary>
-        public async Task<(List<ApiUpdate> updates, List<ApiUpdate> upToDate, List<ApiUpdate> incompatible, List<ApiUpdate> blocked)> Updates(
-            IDictionary<string, string> installed, string sptVersion, CancellationToken ct = default)
-        {
-            var ups = new List<ApiUpdate>(); var ok = new List<ApiUpdate>(); var bad = new List<ApiUpdate>(); var blocked = new List<ApiUpdate>();
-            foreach (var chunk in installed.Where(kv => !string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value)).Chunk(40))
-            {
-                string mods = string.Join(",", chunk.Select(kv => kv.Key + ":" + kv.Value));
-                var root = await Get($"/mods/updates?mods={Q(mods)}&spt_version={Q(sptVersion)}", ct);
-                if (!root.TryGetProperty("data", out var d)) continue;
-                if (d.TryGetProperty("updates", out var u))
-                    foreach (var x in u.EnumerateArray()) ups.Add(ReadUpdate(x));
-                if (d.TryGetProperty("blocked_updates", out var bl))
-                    foreach (var x in bl.EnumerateArray()) blocked.Add(ReadUpdate(x));
-                if (d.TryGetProperty("up_to_date", out var o))
-                    foreach (var x in o.EnumerateArray()) ok.Add(ReadFlat(x));
-                if (d.TryGetProperty("incompatible_with_spt", out var i))
-                    foreach (var x in i.EnumerateArray()) bad.Add(x.TryGetProperty("current_version", out _) ? ReadUpdate(x) : ReadFlat(x));
-            }
-            return (ups, ok, bad, blocked);
-        }
+	private static string Str(JsonElement e, string name)
+	{
+		if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
+		{
+			return null;
+		}
+		return value.GetString();
+	}
 
-        private static string Str(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        private static int Int(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+	private static int Int(JsonElement e, string name)
+	{
+		if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number)
+		{
+			return 0;
+		}
+		return value.GetInt32();
+	}
 
-        private static ApiUpdate ReadUpdate(JsonElement x)
-        {
-            var cur = x.TryGetProperty("current_version", out var c) ? c : default;
-            var rec = x.TryGetProperty("recommended_version", out var r) ? r : default;
-            return new ApiUpdate
-            {
-                Guid = Str(cur, "guid"), Name = Str(cur, "name"), ModId = Int(cur, "mod_id"), CurrentVersion = Str(cur, "version"),
-                NewVersion = Str(rec, "version"), Link = Str(rec, "link"),
-                Size = rec.ValueKind == JsonValueKind.Object && rec.TryGetProperty("content_length", out var cl) && cl.ValueKind == JsonValueKind.Number ? cl.GetInt64() : (long?)null,
-                Reason = Str(x, "update_reason") ?? Str(x, "reason")
-            };
-        }
+	private static ApiUpdate ReadUpdate(JsonElement x)
+	{
+		JsonElement e = (x.TryGetProperty("current_version", out var value) ? value : default(JsonElement));
+		JsonElement e2;
+		if (!x.TryGetProperty("recommended_version", out var value2) || value2.ValueKind != JsonValueKind.Object)
+		{
+			e2 = (x.TryGetProperty("latest_version", out var value3) ? value3 : default(JsonElement));
+		}
+		else
+		{
+			e2 = value2;
+		}
+		JsonElement value4;
+		return new ApiUpdate
+		{
+			Guid = Str(e, "guid"),
+			Name = Str(e, "name"),
+			ModId = Int(e, "mod_id"),
+			CurrentVersion = Str(e, "version"),
+			NewVersion = Str(e2, "version"),
+			Link = Str(e2, "link"),
+			Size = ((e2.ValueKind == JsonValueKind.Object && e2.TryGetProperty("content_length", out value4) && value4.ValueKind == JsonValueKind.Number) ? new long?(value4.GetInt64()) : ((long?)null)),
+			Reason = (Str(x, "update_reason") ?? Str(x, "reason") ?? Str(x, "block_reason"))
+		};
+	}
 
-        private static ApiUpdate ReadFlat(JsonElement x) => new ApiUpdate
-        {
-            Guid = Str(x, "guid"), Name = Str(x, "name"), ModId = Int(x, "mod_id"), CurrentVersion = Str(x, "version")
-        };
+	private static ApiUpdate ReadFlat(JsonElement x)
+	{
+		return new ApiUpdate
+		{
+			Guid = Str(x, "guid"),
+			Name = Str(x, "name"),
+			ModId = Int(x, "mod_id"),
+			CurrentVersion = Str(x, "version")
+		};
+	}
 
-        public async Task<List<ApiCategory>> Categories(CancellationToken ct = default)
-            => PageOf<ApiCategory>(await Get("/mod-categories?per_page=100", ct)).Items;
+	public async Task<List<ApiCategory>> Categories(CancellationToken ct = default(CancellationToken))
+	{
+		return PageOf<ApiCategory>(await Get("/mod-categories?per_page=100", ct)).Items;
+	}
 
-        public async Task<ApiPage<ApiAddon>> Addons(string query, string sort, int page, int perPage = 24, int modId = 0, CancellationToken ct = default)
-        {
-            var url = $"/addons?per_page={perPage}&page={page}";
-            if (!string.IsNullOrWhiteSpace(query)) url += "&query=" + Q(query.Trim());
-            if (!string.IsNullOrWhiteSpace(sort)) url += "&sort=" + Q(sort);
-            if (modId > 0) url += "&filter%5Bmod_id%5D=" + modId;
-            return PageOf<ApiAddon>(await Get(url, ct));
-        }
+	public async Task<ApiPage<ApiAddon>> Addons(string query, string sort, int page, int perPage = 24, int modId = 0, CancellationToken ct = default(CancellationToken))
+	{
+		string text = $"/addons?per_page={perPage}&page={page}";
+		if (!string.IsNullOrWhiteSpace(query))
+		{
+			text = text + "&query=" + Q(query.Trim());
+		}
+		if (!string.IsNullOrWhiteSpace(sort))
+		{
+			text = text + "&sort=" + Q(sort);
+		}
+		if (modId > 0)
+		{
+			text = text + "&filter%5Bmod_id%5D=" + modId;
+		}
+		return PageOf<ApiAddon>(await Get(text, ct));
+	}
 
-        public async Task<List<ApiAddonVersion>> AddonVersions(int addonId, CancellationToken ct = default)
-            => PageOf<ApiAddonVersion>(await Get($"/addon/{addonId}/versions?per_page=50&sort=-version", ct)).Items;
+	public async Task<List<ApiAddonVersion>> AddonVersions(int addonId, CancellationToken ct = default(CancellationToken))
+	{
+		return PageOf<ApiAddonVersion>(await Get($"/addon/{addonId}/versions?per_page=50&sort=-version", ct)).Items;
+	}
 
-        public async Task<List<ApiMod>> ModsById(IEnumerable<int> ids, CancellationToken ct = default)
-        {
-            var all = new List<ApiMod>();
-            foreach (var chunk in ids.Where(i => i > 0).Distinct().Chunk(40))
-                all.AddRange(PageOf<ApiMod>(await Get($"/mods?per_page=100&filter%5Bid%5D={string.Join(",", chunk)}&include=versions,category", ct)).Items);
-            return all;
-        }
+	public async Task<List<ApiMod>> ModsById(IEnumerable<int> ids, CancellationToken ct = default(CancellationToken))
+	{
+		List<ApiMod> all = new List<ApiMod>();
+		foreach (int[] item in ids.Where((int i) => i > 0).Distinct().Chunk(40))
+		{
+			List<ApiMod> list = all;
+			list.AddRange(PageOf<ApiMod>(await Get("/mods?per_page=100&filter%5Bid%5D=" + string.Join(",", item) + "&include=versions,category", ct)).Items);
+		}
+		return all;
+	}
 
-        public async Task<List<string>> SptVersions(CancellationToken ct = default)
-        {
-            var p = PageOf<JsonElement>(await Get("/spt/versions?per_page=100", ct));
-            return p.Items.Select(e => Str(e, "version")).Where(v => v != null).ToList();
-        }
+	public async Task<List<string>> SptVersions(CancellationToken ct = default(CancellationToken))
+	{
+		return (from e in PageOf<JsonElement>(await Get("/spt/versions?per_page=100", ct)).Items
+			select Str(e, "version") into v
+			where v != null
+			select v).ToList();
+	}
 
-        /// <summary>Downloads a version's file into folder. Returns the file path, or throws when the link is a web page
-        /// (some mods are hosted on sites that need a click in the browser).</summary>
-        public async Task<string> Download(string link, string folder, IProgress<(long done, long? total)> progress, CancellationToken ct = default)
-        {
-            // GitHub and other hosts answer 502/503/429 now and then: try again a few times before giving up
-            int[] waits = { 2, 5, 10, 20 };
-            for (int attempt = 0; ; attempt++)
-            {
-                try { return await DownloadOnce(link, folder, progress, ct).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (NeedsBrowserException) { throw; }
-                catch (Exception e) when (attempt < waits.Length && IsTransient(e))
-                {
-                    Retrying?.Invoke($"{e.Message} – retrying in {waits[attempt]} s (attempt {attempt + 2} of {waits.Length + 1})");
-                    await Task.Delay(TimeSpan.FromSeconds(waits[attempt]), ct).ConfigureAwait(false);
-                }
-            }
-        }
+	public async Task<string> Download(string link, string folder, IProgress<(long done, long? total)> progress, CancellationToken ct = default(CancellationToken))
+	{
+		int[] waits = new int[4] { 2, 5, 10, 20 };
+		int attempt = 0;
+		while (true)
+		{
+			try
+			{
+				return await DownloadOnce(link, folder, progress, ct).ConfigureAwait(continueOnCapturedContext: false);
+			}
+			catch (OperationCanceledException) when (ct.IsCancellationRequested)
+			{
+				throw;
+			}
+			catch (NeedsBrowserException)
+			{
+				throw;
+			}
+			catch (Exception ex3) when (attempt < waits.Length && IsTransient(ex3))
+			{
+				Retrying?.Invoke($"{ex3.Message} – retrying in {waits[attempt]} s (attempt {attempt + 2} of {waits.Length + 1})");
+				await Task.Delay(TimeSpan.FromSeconds(waits[attempt]), ct).ConfigureAwait(continueOnCapturedContext: false);
+			}
+			attempt++;
+		}
+	}
 
-        /// <summary>Called when a download is retried (for the status line).</summary>
-        public Action<string> Retrying;
+	private static bool IsTransient(Exception e)
+	{
+		if (!(e is TransientDownloadException) && !(e is HttpRequestException) && !(e is IOException))
+		{
+			return e is TaskCanceledException;
+		}
+		return true;
+	}
 
-        private static bool IsTransient(Exception e)
-            => e is TransientDownloadException || e is HttpRequestException || e is IOException || e is TaskCanceledException;
+	private async Task<string> DownloadOnce(string link, string folder, IProgress<(long done, long? total)> progress, CancellationToken ct)
+	{
+		Directory.CreateDirectory(folder);
+		using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, link);
+		req.Headers.Accept.Clear();
+		req.Headers.Accept.ParseAdd("*/*");
+		using HttpResponseMessage res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(continueOnCapturedContext: false);
+		int statusCode = (int)res.StatusCode;
+		if (statusCode >= 500 || statusCode == 429 || statusCode == 408)
+		{
+			throw new TransientDownloadException($"Download failed ({statusCode}) from {res.RequestMessage?.RequestUri?.Host}.");
+		}
+		if (!res.IsSuccessStatusCode)
+		{
+			throw new ApiException($"Download failed ({statusCode}) from {res.RequestMessage?.RequestUri?.Host}.");
+		}
+		string? obj = res.Content.Headers.ContentType?.MediaType ?? "";
+		Uri uri = res.RequestMessage?.RequestUri;
+		if (obj.Contains("html"))
+		{
+			throw new NeedsBrowserException(uri?.ToString() ?? link);
+		}
+		string text = (res.Content.Headers.ContentDisposition?.FileNameStar ?? res.Content.Headers.ContentDisposition?.FileName)?.Trim('"');
+		if (string.IsNullOrWhiteSpace(text))
+		{
+			text = Path.GetFileName(uri?.AbsolutePath ?? "");
+		}
+		if (string.IsNullOrWhiteSpace(text) || text.Length > 120)
+		{
+			text = "download";
+		}
+		char[] invalidFileNameChars = Path.GetInvalidFileNameChars();
+		foreach (char oldChar in invalidFileNameChars)
+		{
+			text = text.Replace(oldChar, '_');
+		}
+		string path = Path.Combine(folder, text);
+		long? total = res.Content.Headers.ContentLength;
+		string part = path + ".part";
+		if (uri != null && (uri.Host.EndsWith("github.com") || uri.Host.EndsWith("githubusercontent.com") || Environment.GetEnvironmentVariable("SPMOD_SEGMENTED") == "1") && total.HasValue)
+		{
+			long valueOrDefault = total.GetValueOrDefault();
+			if (valueOrDefault >= 25165824 && res.Headers.AcceptRanges.Contains("bytes") && uri != null)
+			{
+				res.Dispose();
+				await DownloadSegmented(link, uri, part, valueOrDefault, progress, ct).ConfigureAwait(continueOnCapturedContext: false);
+				if (File.Exists(path))
+				{
+					File.Delete(path);
+				}
+				File.Move(part, path);
+				return path;
+			}
+		}
+		await using (Stream src = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(continueOnCapturedContext: false))
+		{
+			await using FileStream dst = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 1048576, useAsync: true);
+			byte[] buf = new byte[1048576];
+			long done = 0L;
+			DateTime last = DateTime.MinValue;
+			using CancellationTokenSource stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+			while (true)
+			{
+				stall.CancelAfter(TimeSpan.FromSeconds(60L));
+				int n;
+				try
+				{
+					n = await src.ReadAsync(buf, stall.Token).ConfigureAwait(continueOnCapturedContext: false);
+				}
+				catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+				{
+					throw new TransientDownloadException("No data for 60 s.");
+				}
+				if (n <= 0)
+				{
+					break;
+				}
+				await dst.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(continueOnCapturedContext: false);
+				done += n;
+				if ((DateTime.UtcNow - last).TotalMilliseconds > 150.0)
+				{
+					progress?.Report((done, total));
+					last = DateTime.UtcNow;
+				}
+			}
+			progress?.Report((done, total));
+			if (total.HasValue)
+			{
+				long valueOrDefault2 = total.GetValueOrDefault();
+				if (valueOrDefault2 > 0 && done < valueOrDefault2)
+				{
+					throw new TransientDownloadException($"Download stopped at {done} of {valueOrDefault2} bytes.");
+				}
+			}
+		}
+		if (File.Exists(path))
+		{
+			File.Delete(path);
+		}
+		File.Move(part, path);
+		return path;
+	}
 
-        private async Task<string> DownloadOnce(string link, string folder, IProgress<(long done, long? total)> progress, CancellationToken ct)
-        {
-            Directory.CreateDirectory(folder);
-            using var req = new HttpRequestMessage(HttpMethod.Get, link);
-            req.Headers.Accept.Clear();
-            req.Headers.Accept.ParseAdd("*/*");
-            using var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            int code = (int)res.StatusCode;
-            if (code >= 500 || code == 429 || code == 408) throw new TransientDownloadException($"Download failed ({code}) from {res.RequestMessage?.RequestUri?.Host}.");
-            if (!res.IsSuccessStatusCode) throw new ApiException($"Download failed ({code}) from {res.RequestMessage?.RequestUri?.Host}.");
-            var type = res.Content.Headers.ContentType?.MediaType ?? "";
-            var finalUri = res.RequestMessage?.RequestUri;
-            if (type.Contains("html"))
-                throw new NeedsBrowserException(finalUri?.ToString() ?? link);
+	private async Task DownloadSegmented(string link, Uri uri, string part, long size, IProgress<(long done, long? total)> progress, CancellationToken ct)
+	{
+		using (FileStream fileStream = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+		{
+			fileStream.SetLength(size);
+		}
+		int pieces = (int)((size + 8388608 - 1) / 8388608);
+		long[] got = new long[pieces];
+		int next = -1;
+		Uri current = uri;
+		SemaphoreSlim uriLock = new SemaphoreSlim(1, 1);
+		CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+		try
+		{
+			List<Task> tasks = (from _ in Enumerable.Range(0, Math.Min(8, pieces))
+				select Worker()).ToList();
+			Task all = Task.WhenAll(tasks);
+			while (!all.IsCompleted)
+			{
+				await Task.WhenAny(all, Task.Delay(200, ct)).ConfigureAwait(continueOnCapturedContext: false);
+				progress?.Report((got.Sum(), size));
+				if (tasks.Any((Task t) => t.IsFaulted))
+				{
+					cts.Cancel();
+				}
+			}
+			try
+			{
+				await all.ConfigureAwait(continueOnCapturedContext: false);
+			}
+			catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+			{
+				Exception ex2 = tasks.FirstOrDefault((Task t) => t.IsFaulted)?.Exception?.InnerException;
+				if (ex2 != null)
+				{
+					throw ex2;
+				}
+				throw;
+			}
+			progress?.Report((size, size));
+		}
+		finally
+		{
+			if (cts != null)
+			{
+				((IDisposable)cts).Dispose();
+			}
+		}
+		async Task Piece(int i, FileStream dst, byte[] buf)
+		{
+			long start = (long)i * 8388608L;
+			long end = Math.Min(size, start + 8388608) - 1;
+			int[] waits = new int[5] { 1, 3, 6, 12, 20 };
+			int attempt = 0;
+			while (true)
+			{
+				Uri u = current;
+				long before = got[i];
+				try
+				{
+					if (start + got[i] > end)
+					{
+						break;
+					}
+					using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, u);
+					req.Headers.Accept.ParseAdd("*/*");
+					req.Headers.Range = new RangeHeaderValue(start + got[i], end);
+					using CancellationTokenSource pieceCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+					pieceCts.CancelAfter(TimeSpan.FromMinutes(3L));
+					using HttpResponseMessage res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, pieceCts.Token).ConfigureAwait(continueOnCapturedContext: false);
+					int code = (int)res.StatusCode;
+					if (code == 403 || code == 410 || code == 401)
+					{
+						await Refresh(u).ConfigureAwait(continueOnCapturedContext: false);
+						throw new TransientDownloadException($"Link expired ({code}).");
+					}
+					if (code < 500)
+					{
+						switch (code)
+						{
+						default:
+							throw new ApiException($"The server did not send the requested part ({code}).");
+						case 206:
+						{
+							await using Stream src = await res.Content.ReadAsStreamAsync(pieceCts.Token).ConfigureAwait(continueOnCapturedContext: false);
+							dst.Seek(start + got[i], SeekOrigin.Begin);
+							int num;
+							while ((num = await src.ReadAsync(buf, pieceCts.Token).ConfigureAwait(continueOnCapturedContext: false)) > 0)
+							{
+								int take = (int)Math.Min(num, end - (start + got[i]) + 1);
+								if (take <= 0)
+								{
+									break;
+								}
+								await dst.WriteAsync(buf.AsMemory(0, take), cts.Token).ConfigureAwait(continueOnCapturedContext: false);
+								Interlocked.Add(ref got[i], take);
+							}
+							if (start + got[i] <= end)
+							{
+								throw new TransientDownloadException("Connection closed early.");
+							}
+							return;
+						}
+						case 408:
+						case 429:
+							break;
+						}
+					}
+					throw new TransientDownloadException($"Download failed ({code}).");
+				}
+				catch (OperationCanceledException) when (cts.IsCancellationRequested)
+				{
+					throw;
+				}
+				catch (Exception ex4) when (got[i] > before && (IsTransient(ex4) || ex4 is OperationCanceledException))
+				{
+					attempt = -1;
+				}
+				catch (Exception ex5) when (attempt < waits.Length && (IsTransient(ex5) || ex5 is OperationCanceledException))
+				{
+					await Task.Delay(TimeSpan.FromSeconds(waits[attempt]), cts.Token).ConfigureAwait(continueOnCapturedContext: false);
+				}
+				attempt++;
+			}
+		}
+		async Task<Uri> Refresh(Uri failed)
+		{
+			await uriLock.WaitAsync(cts.Token).ConfigureAwait(continueOnCapturedContext: false);
+			try
+			{
+				if (current != failed)
+				{
+					return current;
+				}
+				using HttpRequestMessage r = new HttpRequestMessage(HttpMethod.Get, link);
+				r.Headers.Range = new RangeHeaderValue(0L, 0L);
+				using HttpResponseMessage httpResponseMessage = await _http.SendAsync(r, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(continueOnCapturedContext: false);
+				current = httpResponseMessage.RequestMessage?.RequestUri ?? current;
+				return current;
+			}
+			finally
+			{
+				uriLock.Release();
+			}
+		}
+		async Task Worker()
+		{
+			await using FileStream dst = new FileStream(part, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 65536, useAsync: true);
+			byte[] buf = new byte[65536];
+			int i;
+			while ((i = Interlocked.Increment(ref next)) < pieces)
+			{
+				await Piece(i, dst, buf).ConfigureAwait(continueOnCapturedContext: false);
+			}
+		}
+	}
+}
 
-            string name = res.Content.Headers.ContentDisposition?.FileNameStar ?? res.Content.Headers.ContentDisposition?.FileName;
-            name = name?.Trim('"');
-            if (string.IsNullOrWhiteSpace(name)) name = Path.GetFileName(finalUri?.AbsolutePath ?? "");
-            if (string.IsNullOrWhiteSpace(name) || name.Length > 120) name = "download";
-            foreach (var bad in Path.GetInvalidFileNameChars()) name = name.Replace(bad, '_');
-            string path = Path.Combine(folder, name);
+public class ApiAddon
+{
+	[JsonPropertyName("id")]
+	public int Id { get; set; }
 
-            long? total = res.Content.Headers.ContentLength;
-            string part = path + ".part";
-            // big files: several connections at once (GitHub and others often limit the speed per connection)
-            if (total is long size && size >= SegmentMin && res.Headers.AcceptRanges.Contains("bytes") && finalUri != null)
-            {
-                res.Dispose();
-                await DownloadSegmented(link, finalUri, part, size, progress, ct).ConfigureAwait(false);
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(part, path);
-                return path;
-            }
-            await using (var src = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-            await using (var dst = File.Create(part))
-            {
-                var buf = new byte[1 << 16];
-                long done = 0; int n; var last = DateTime.MinValue;
-                while ((n = await src.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-                {
-                    await dst.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-                    done += n;
-                    if ((DateTime.UtcNow - last).TotalMilliseconds > 150) { progress?.Report((done, total)); last = DateTime.UtcNow; }
-                }
-                progress?.Report((done, total));
-                if (total is long t && t > 0 && done < t) throw new TransientDownloadException($"Download stopped at {done} of {t} bytes.");
-            }
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(part, path);
-            return path;
-        }
-    }
+	[JsonPropertyName("name")]
+	public string Name { get; set; }
 
-    public partial class SpModApi
-    {
-        private const long SegmentMin = 24L << 20;      // from 24 MB on
-        private const int Segments = 6;
+	[JsonPropertyName("slug")]
+	public string Slug { get; set; }
 
-        private async Task DownloadSegmented(string link, Uri uri, string part, long size, IProgress<(long done, long? total)> progress, CancellationToken ct)
-        {
-            using (var f = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) f.SetLength(size);
-            long chunk = (size + Segments - 1) / Segments;
-            var got = new long[Segments];
-            var current = uri;
-            var uriLock = new SemaphoreSlim(1, 1);
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+	[JsonPropertyName("teaser")]
+	public string Teaser { get; set; }
 
-            async Task<Uri> Refresh(Uri failed)
-            {
-                // signed GitHub asset links expire after a few minutes: ask the original link again
-                await uriLock.WaitAsync(cts.Token).ConfigureAwait(false);
-                try
-                {
-                    if (current != failed) return current;
-                    using var r = new HttpRequestMessage(HttpMethod.Get, link);
-                    r.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 0);
-                    using var res = await _http.SendAsync(r, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-                    current = res.RequestMessage?.RequestUri ?? current;
-                    return current;
-                }
-                finally { uriLock.Release(); }
-            }
+	[JsonPropertyName("description")]
+	public string Description { get; set; }
 
-            async Task Segment(int i)
-            {
-                long start = i * chunk, end = Math.Min(size, start + chunk) - 1;
-                if (start > end) return;
-                int[] waits = { 1, 3, 6, 12, 20 };
-                for (int attempt = 0; ; attempt++)
-                {
-                    var u = current;
-                    try
-                    {
-                        if (start + got[i] > end) return;
-                        using var req = new HttpRequestMessage(HttpMethod.Get, u);
-                        req.Headers.Accept.ParseAdd("*/*");
-                        req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(start + got[i], end);
-                        using var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-                        int code = (int)res.StatusCode;
-                        if (code == 403 || code == 410 || code == 401) { await Refresh(u).ConfigureAwait(false); throw new TransientDownloadException($"Link expired ({code})."); }
-                        if (code >= 500 || code == 429 || code == 408) throw new TransientDownloadException($"Download failed ({code}).");
-                        if (code != 206) throw new ApiException($"The server did not send the requested part ({code}).");
-                        await using var src = await res.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
-                        await using var dst = new FileStream(part, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 1 << 16, true);
-                        dst.Seek(start + got[i], SeekOrigin.Begin);
-                        var buf = new byte[1 << 16]; int n;
-                        while ((n = await src.ReadAsync(buf, cts.Token).ConfigureAwait(false)) > 0)
-                        {
-                            int take = (int)Math.Min(n, end - (start + got[i]) + 1);
-                            if (take <= 0) break;
-                            await dst.WriteAsync(buf.AsMemory(0, take), cts.Token).ConfigureAwait(false);
-                            Interlocked.Add(ref got[i], take);
-                        }
-                        if (start + got[i] <= end) throw new TransientDownloadException("Connection closed early.");
-                        return;
-                    }
-                    catch (OperationCanceledException) when (cts.IsCancellationRequested) { throw; }
-                    catch (Exception e) when (attempt < waits.Length && (IsTransient(e)))
-                    {
-                        await Task.Delay(TimeSpan.FromSeconds(waits[attempt]), cts.Token).ConfigureAwait(false);
-                    }
-                }
-            }
+	[JsonPropertyName("thumbnail")]
+	public string Thumbnail { get; set; }
 
-            var tasks = Enumerable.Range(0, Segments).Select(i => Segment(i)).ToList();
-            var all = Task.WhenAll(tasks);
-            while (!all.IsCompleted)
-            {
-                await Task.WhenAny(all, Task.Delay(200, ct)).ConfigureAwait(false);
-                progress?.Report((got.Sum(), size));
-                if (tasks.Any(t => t.IsFaulted)) cts.Cancel();     // one part failed for good: stop the others
-            }
-            try { await all.ConfigureAwait(false); }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                var err = tasks.FirstOrDefault(t => t.IsFaulted)?.Exception?.InnerException;
-                if (err != null) throw err;
-                throw;
-            }
-            progress?.Report((size, size));
-        }
-    }
+	[JsonPropertyName("downloads")]
+	public long Downloads { get; set; }
 
-    public class TransientDownloadException : Exception { public TransientDownloadException(string m) : base(m) { } }
+	[JsonPropertyName("detail_url")]
+	public string DetailUrl { get; set; }
 
-    /// <summary>The download link leads to a web page (Google Drive, MEGA, …): the user has to download it in the browser.</summary>
-    public class NeedsBrowserException : Exception
-    {
-        public string Url;
-        public NeedsBrowserException(string url) : base("This download only works in the browser: " + url) { Url = url; }
-    }
+	[JsonPropertyName("contains_ads")]
+	public bool ContainsAds { get; set; }
+
+	[JsonPropertyName("mod_id")]
+	public int? ModId { get; set; }
+
+	[JsonPropertyName("is_detached")]
+	public bool Detached { get; set; }
+
+	[JsonPropertyName("updated_at")]
+	public DateTime? UpdatedAt { get; set; }
+
+	[JsonPropertyName("published_at")]
+	public DateTime? PublishedAt { get; set; }
+
+	[JsonPropertyName("owner")]
+	public ApiUser Owner { get; set; }
+
+	[JsonPropertyName("mod")]
+	public ApiMod Mod { get; set; }
+}
+
+public class ApiAddonVersion
+{
+	[JsonPropertyName("id")]
+	public int Id { get; set; }
+
+	[JsonPropertyName("version")]
+	public string Version { get; set; }
+
+	[JsonPropertyName("description")]
+	public string Description { get; set; }
+
+	[JsonPropertyName("link")]
+	public string Link { get; set; }
+
+	[JsonPropertyName("content_length")]
+	public long? ContentLength { get; set; }
+
+	[JsonPropertyName("mod_version_constraint")]
+	public string ModConstraint { get; set; }
+
+	[JsonPropertyName("published_at")]
+	public DateTime? PublishedAt { get; set; }
+}
+
+public class ApiCategory
+{
+	[JsonPropertyName("id")]
+	public int Id { get; set; }
+
+	[JsonPropertyName("title")]
+	public string Title { get; set; }
+
+	[JsonPropertyName("slug")]
+	public string Slug { get; set; }
+}
+
+public class ApiDependency
+{
+	[JsonPropertyName("id")]
+	public int Id { get; set; }
+
+	[JsonPropertyName("guid")]
+	public string Guid { get; set; }
+
+	[JsonPropertyName("name")]
+	public string Name { get; set; }
+
+	[JsonPropertyName("slug")]
+	public string Slug { get; set; }
+
+	[JsonPropertyName("latest_compatible_version")]
+	public ApiVersion LatestCompatible { get; set; }
+
+	[JsonPropertyName("conflict")]
+	public bool Conflict { get; set; }
+
+	[JsonPropertyName("dependencies")]
+	public List<ApiDependency> Dependencies { get; set; }
+}
+
+public class ApiException : Exception
+{
+	public ApiException(string m, Exception inner = null)
+		: base(m, inner)
+	{
+	}
+}
+
+public class ApiMod
+{
+	[JsonPropertyName("id")]
+	public int Id { get; set; }
+
+	[JsonPropertyName("guid")]
+	public string Guid { get; set; }
+
+	[JsonPropertyName("name")]
+	public string Name { get; set; }
+
+	[JsonPropertyName("slug")]
+	public string Slug { get; set; }
+
+	[JsonPropertyName("teaser")]
+	public string Teaser { get; set; }
+
+	[JsonPropertyName("description")]
+	public string Description { get; set; }
+
+	[JsonPropertyName("thumbnail")]
+	public string Thumbnail { get; set; }
+
+	[JsonPropertyName("downloads")]
+	public long Downloads { get; set; }
+
+	[JsonPropertyName("endorsements_count")]
+	public long Endorsements { get; set; }
+
+	[JsonPropertyName("favourites_count")]
+	public long Favourites { get; set; }
+
+	[JsonPropertyName("detail_url")]
+	public string DetailUrl { get; set; }
+
+	[JsonPropertyName("fika_compatibility")]
+	public bool? Fika { get; set; }
+
+	[JsonPropertyName("cheat_notice")]
+	public bool CheatNotice { get; set; }
+
+	[JsonPropertyName("contains_ads")]
+	public bool ContainsAds { get; set; }
+
+	[JsonPropertyName("updated_at")]
+	public DateTime? UpdatedAt { get; set; }
+
+	[JsonPropertyName("published_at")]
+	public DateTime? PublishedAt { get; set; }
+
+	[JsonPropertyName("owner")]
+	public ApiUser Owner { get; set; }
+
+	[JsonPropertyName("category")]
+	public ApiCategory Category { get; set; }
+
+	[JsonPropertyName("category_id")]
+	public int? CategoryId { get; set; }
+
+	[JsonPropertyName("featured")]
+	public bool Featured { get; set; }
+
+	[JsonPropertyName("versions")]
+	public List<ApiVersion> Versions { get; set; }
+
+	public string Author => Owner?.Name ?? "";
+
+	public string Page => DetailUrl ?? $"{"https://sp-mod.com"}/mod/{Id}/{Slug}";
+}
+
+public class ApiPage<T>
+{
+	public List<T> Items = new List<T>();
+
+	public int Page;
+
+	public int LastPage;
+
+	public int Total;
+}
+
+public class ApiUpdate
+{
+	public string Guid;
+
+	public string Name;
+
+	public string CurrentVersion;
+
+	public string NewVersion;
+
+	public string Link;
+
+	public string Reason;
+
+	public int ModId;
+
+	public long? Size;
+}
+
+public class ApiUser
+{
+	[JsonPropertyName("name")]
+	public string Name { get; set; }
+}
+
+public class ApiVersion
+{
+	[JsonPropertyName("id")]
+	public int Id { get; set; }
+
+	[JsonPropertyName("version")]
+	public string Version { get; set; }
+
+	[JsonPropertyName("description")]
+	public string Description { get; set; }
+
+	[JsonPropertyName("link")]
+	public string Link { get; set; }
+
+	[JsonPropertyName("content_length")]
+	public long? ContentLength { get; set; }
+
+	[JsonPropertyName("spt_version_constraint")]
+	public string SptConstraint { get; set; }
+
+	[JsonPropertyName("fika_compatibility")]
+	public string Fika { get; set; }
+
+	[JsonPropertyName("published_at")]
+	public DateTime? PublishedAt { get; set; }
+
+	[JsonPropertyName("created_at")]
+	public DateTime? CreatedAt { get; set; }
+
+	[JsonPropertyName("downloads")]
+	public long Downloads { get; set; }
+
+	[JsonPropertyName("spt_versions")]
+	public List<string> SptVersions { get; set; }
+}
+
+public class NeedsBrowserException : Exception
+{
+	public string Url;
+
+	public NeedsBrowserException(string url)
+		: base("This download only works in the browser: " + url)
+	{
+		Url = url;
+	}
+}
+
+public class TransientDownloadException : Exception
+{
+	public TransientDownloadException(string m)
+		: base(m)
+	{
+	}
 }

@@ -3,6 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SptModManager.Core</RootNamespace>
     <AssemblyName>SptModManager.Core</AssemblyName>
   </PropertyGroup>

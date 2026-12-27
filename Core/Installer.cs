@@ -1,313 +1,639 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using SharpCompress.Archives;
 using SharpCompress.Common;
 using SharpCompress.Readers;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System;
 
-namespace SptModManager.Core
+namespace SptModManager.Core;
+
+public static class Installer
 {
-    public class PlannedFile
-    {
-        public string Source;     // absolute, in the extracted temp folder
-        public string Target;     // relative to the game folder
-        public bool KeepExisting; // a config file the user already has: left as it is
-        public bool Overwrites;   // a file that's already there (from another mod or an older version)
-        public string OwnerOfExisting;
-    }
+	private static readonly HashSet<string> GameRootFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "doorstop_config.ini", ".doorstop_version", "winhttp.dll", "version.dll" };
 
-    public class InstallPlan
-    {
-        public string ModName;
-        public List<PlannedFile> Files = new List<PlannedFile>();
-        public List<string> Skipped = new List<string>();     // readme / license at the archive root, junk
-        public List<string> Warnings = new List<string>();
-        public List<string> Unknown = new List<string>();     // folders / files with no known place: not installed automatically
-        public string Archive;                                // the downloaded / given archive
-        public List<string> Roots = new List<string>();       // the mod folders / single files this creates
-        public List<PluginInfo> Plugins = new List<PluginInfo>();
-        public List<PluginInfo> ServerMods = new List<PluginInfo>();
-        public string TempDir;
+	private static readonly HashSet<string> Junk = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "__MACOSX", ".DS_Store", "Thumbs.db", "desktop.ini", ".git", ".github", ".vs" };
 
-        public bool HasClient => Roots.Any(r => Rel.Under(r, "BepInEx/plugins") || Rel.Under(r, "BepInEx/patchers"));
-        public bool HasServer(GameInfo g) => Roots.Any(r => Rel.Under(r, g.ServerModsRel) || Rel.Under(r, g.ServerPatchersRel));
-        public string MainGuid => Plugins.FirstOrDefault()?.Guid ?? ServerMods.FirstOrDefault()?.Guid;
-        public string MainVersion => Plugins.FirstOrDefault()?.Version ?? ServerMods.FirstOrDefault()?.Version;
-    }
+	private static readonly HashSet<string> Markers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "BepInEx", "SPT", "SPT_Runtime", "user", "EscapeFromTarkov_Data", "plugins", "patchers", "config" };
 
-    /// <summary>
-    /// Works out where every file of a mod archive belongs, no matter how the author packed it:
-    /// "BepInEx/…", "SPT/user/mods/…", "SPT_Runtime/…", old "user/mods/…", loose DLLs, a wrapper folder around all of it, …
-    /// Loose DLLs and unknown folders are sorted by what is inside (client plugin, patcher or server mod).
-    /// </summary>
-    public static class Installer
-    {
-        // loose files that really belong next to EscapeFromTarkov.exe
-        private static readonly HashSet<string> GameRootFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "doorstop_config.ini", ".doorstop_version", "winhttp.dll", "version.dll" };
+	private static readonly string[] DocExt = new string[11]
+	{
+		".md", ".txt", ".pdf", ".url", ".html", ".htm", ".png", ".jpg", ".jpeg", ".gif",
+		".webp"
+	};
 
-        private static readonly HashSet<string> Junk = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "__MACOSX", ".DS_Store", "Thumbs.db", "desktop.ini", ".git", ".github", ".vs" };
-        private static readonly HashSet<string> Markers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            { "BepInEx", "SPT", "SPT_Runtime", "user", "EscapeFromTarkov_Data", "plugins", "patchers", "config" };
-        private static readonly string[] DocExt = { ".md", ".txt", ".pdf", ".url", ".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".webp" };
-        private static readonly string[] DocNames = { "readme", "license", "licence", "changelog", "credits", "install", "instructions", "notice", "copying" };
+	private static readonly string[] DocNames = new string[9] { "readme", "license", "licence", "changelog", "credits", "install", "instructions", "notice", "copying" };
 
-        // ---------- extraction ----------
+	public static bool IsArchive(string path)
+	{
+		string text = Path.GetExtension(path).ToLowerInvariant();
+		if (text == null)
+		{
+			goto IL_00d6;
+		}
+		int length = text.Length;
+		if (length != 3)
+		{
+			if (length != 4)
+			{
+				goto IL_00d6;
+			}
+			char c = text[1];
+			if (c != 'r')
+			{
+				if (c != 't')
+				{
+					if (c != 'z' || !(text == ".zip"))
+					{
+						goto IL_00d6;
+					}
+				}
+				else if (!(text == ".tar") && !(text == ".tgz"))
+				{
+					goto IL_00d6;
+				}
+			}
+			else if (!(text == ".rar"))
+			{
+				goto IL_00d6;
+			}
+		}
+		else
+		{
+			char c2 = text[1];
+			if (c2 != '7')
+			{
+				if (c2 != 'g')
+				{
+					if (c2 != 'x' || !(text == ".xz"))
+					{
+						goto IL_00d6;
+					}
+				}
+				else if (!(text == ".gz"))
+				{
+					goto IL_00d6;
+				}
+			}
+			else if (!(text == ".7z"))
+			{
+				goto IL_00d6;
+			}
+		}
+		bool flag = true;
+		goto IL_00d8;
+		IL_00d8:
+		if (flag)
+		{
+			return true;
+		}
+		try
+		{
+			using FileStream fileStream = File.OpenRead(path);
+			byte[] array = new byte[8];
+			int num = fileStream.Read(array, 0, 8);
+			if (num >= 4 && array[0] == 80 && array[1] == 75)
+			{
+				flag = true;
+				goto IL_01a0;
+			}
+			if (num >= 6 && array[0] == 55 && array[1] == 122 && array[2] == 188 && array[3] == 175)
+			{
+				flag = true;
+				goto IL_01a0;
+			}
+			if (num >= 4 && array[0] == 82 && array[1] == 97 && array[2] == 114 && array[3] == 33)
+			{
+				flag = true;
+				goto IL_01a0;
+			}
+			if (num >= 2 && array[0] == 31 && array[1] == 139)
+			{
+				flag = true;
+				goto IL_01a0;
+			}
+		}
+		catch
+		{
+		}
+		return false;
+		IL_01a0:
+		return flag;
+		IL_00d6:
+		flag = false;
+		goto IL_00d8;
+	}
 
-        public static bool IsArchive(string path)
-        {
-            var ext = Path.GetExtension(path).ToLowerInvariant();
-            if (ext is ".zip" or ".7z" or ".rar" or ".tar" or ".gz" or ".tgz" or ".xz") return true;
-            try
-            {
-                using var fs = File.OpenRead(path);
-                var head = new byte[8];
-                int n = fs.Read(head, 0, 8);
-                if (n >= 4 && head[0] == 'P' && head[1] == 'K') return true;                                          // zip
-                if (n >= 6 && head[0] == '7' && head[1] == 'z' && head[2] == 0xBC && head[3] == 0xAF) return true;      // 7z
-                if (n >= 4 && head[0] == 'R' && head[1] == 'a' && head[2] == 'r' && head[3] == '!') return true;        // rar
-                if (n >= 2 && head[0] == 0x1F && head[1] == 0x8B) return true;                                          // gzip
-            }
-            catch { }
-            return false;
-        }
+	public static string Extract(string file, string tempRoot)
+	{
+		string dir = Path.Combine(tempRoot, "x" + Guid.NewGuid().ToString("N").Substring(0, 10));
+		Directory.CreateDirectory(dir);
+		string full = Path.GetFullPath(dir) + Path.DirectorySeparatorChar;
+		if (!IsArchive(file))
+		{
+			File.Copy(file, Path.Combine(dir, Path.GetFileName(file)));
+			return dir;
+		}
+		using (IArchive archive = ArchiveFactory.OpenArchive(file))
+		{
+			if (archive.IsSolid || archive.Type == ArchiveType.SevenZip)
+			{
+				using IReader reader = archive.ExtractAllEntries();
+				while (reader.MoveToNextEntry())
+				{
+					if (reader.Entry.IsDirectory)
+					{
+						continue;
+					}
+					string text = Target(reader.Entry.Key);
+					if (text != null)
+					{
+						Directory.CreateDirectory(Path.GetDirectoryName(text));
+						using FileStream writableStream = File.Create(text);
+						reader.WriteEntryTo(writableStream);
+					}
+				}
+			}
+			else
+			{
+				foreach (IArchiveEntry entry in archive.Entries)
+				{
+					if (entry.IsDirectory)
+					{
+						continue;
+					}
+					string text2 = Target(entry.Key);
+					if (text2 == null)
+					{
+						continue;
+					}
+					Directory.CreateDirectory(Path.GetDirectoryName(text2));
+					using Stream stream = entry.OpenEntryStream();
+					using FileStream destination = File.Create(text2);
+					stream.CopyTo(destination);
+				}
+			}
+			string[] files = Directory.GetFiles(dir);
+			if (files.Length == 1 && files[0].EndsWith(".tar", StringComparison.OrdinalIgnoreCase) && Directory.GetDirectories(dir).Length == 0)
+			{
+				string result = Extract(files[0], tempRoot);
+				Directory.Delete(dir, recursive: true);
+				return result;
+			}
+			return dir;
+		}
+		string Target(string entryKey)
+		{
+			if (string.IsNullOrEmpty(entryKey))
+			{
+				return null;
+			}
+			string fullPath = Path.GetFullPath(Path.Combine(dir, Rel.Norm(entryKey).Replace('/', Path.DirectorySeparatorChar)));
+			if (!fullPath.StartsWith(full, StringComparison.OrdinalIgnoreCase))
+			{
+				return null;
+			}
+			return fullPath;
+		}
+	}
 
-        /// <summary>Unpacks an archive (zip, 7z, rar, tar.gz) – or copies a single DLL – into a fresh temp folder.</summary>
-        public static string Extract(string file, string tempRoot)
-        {
-            string dir = Path.Combine(tempRoot, "x" + Guid.NewGuid().ToString("N").Substring(0, 10));
-            Directory.CreateDirectory(dir);
-            string full = Path.GetFullPath(dir) + Path.DirectorySeparatorChar;
-            if (!IsArchive(file))
-            {
-                File.Copy(file, Path.Combine(dir, Path.GetFileName(file)));
-                return dir;
-            }
-            using var archive = ArchiveFactory.OpenArchive(file);
-            string Target(string entryKey)
-            {
-                if (string.IsNullOrEmpty(entryKey)) return null;
-                var t = Path.GetFullPath(Path.Combine(dir, Rel.Norm(entryKey).Replace('/', Path.DirectorySeparatorChar)));
-                return t.StartsWith(full, StringComparison.OrdinalIgnoreCase) ? t : null; // no "../" tricks
-            }
-            if (archive.IsSolid || archive.Type == ArchiveType.SevenZip)
-            {
-                // read straight through (fast for solid 7z / rar, where single entries would be unpacked again and again)
-                using var reader = archive.ExtractAllEntries();
-                while (reader.MoveToNextEntry())
-                {
-                    if (reader.Entry.IsDirectory) continue;
-                    var target = Target(reader.Entry.Key);
-                    if (target == null) continue;
-                    Directory.CreateDirectory(Path.GetDirectoryName(target));
-                    using var outFile = File.Create(target);
-                    reader.WriteEntryTo(outFile);
-                }
-            }
-            else
-            {
-                foreach (var entry in archive.Entries)
-                {
-                    if (entry.IsDirectory) continue;
-                    var target = Target(entry.Key);
-                    if (target == null) continue;
-                    Directory.CreateDirectory(Path.GetDirectoryName(target));
-                    using var src = entry.OpenEntryStream();
-                    using var outFile = File.Create(target);
-                    src.CopyTo(outFile);
-                }
-            }
-            // a .tar inside a .gz
-            var inner = Directory.GetFiles(dir);
-            if (inner.Length == 1 && inner[0].EndsWith(".tar", StringComparison.OrdinalIgnoreCase) && Directory.GetDirectories(dir).Length == 0)
-            {
-                var again = Extract(inner[0], tempRoot);
-                Directory.Delete(dir, true);
-                return again;
-            }
-            return dir;
-        }
+	public static InstallPlan Plan(string extracted, GameInfo g, Store store, string modName, bool keepConfigs, IEnumerable<string> ownFilesBefore = null)
+	{
+		InstallPlan installPlan = new InstallPlan
+		{
+			ModName = modName,
+			TempDir = extracted
+		};
+		HashSet<string> hashSet = new HashSet<string>(ownFilesBefore ?? Enumerable.Empty<string>(), Rel.Cmp);
+		List<string> list = (from f in Directory.GetFiles(extracted, "*", SearchOption.AllDirectories)
+			select Rel.Norm(Path.GetRelativePath(extracted, f)) into f
+			where !f.Split('/').Any(Junk.Contains)
+			select f).ToList();
+		if (list.Count == 0)
+		{
+			installPlan.Warnings.Add("The archive is empty.");
+			return installPlan;
+		}
+		foreach (string item3 in list.ToList())
+		{
+			if (IsArchive(Path.Combine(extracted, item3)) && !item3.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && list.Count <= 3)
+			{
+				return Plan(Extract(Path.Combine(extracted, item3), Path.GetDirectoryName(extracted)), g, store, modName, keepConfigs, ownFilesBefore);
+			}
+		}
+		string prefix = "";
+		while (true)
+		{
+			List<string> firsts = list.Select((string f) => Rel.First(Rel.Norm(f.Substring(prefix.Length)))).Distinct(Rel.Cmp).ToList();
+			if (firsts.Count != 1 || !list.All((string f) => f.Length > prefix.Length + firsts[0].Length) || Markers.Contains(firsts[0]))
+			{
+				break;
+			}
+			string next = prefix + firsts[0] + "/";
+			List<string> below = list.Select((string f) => Rel.First(f.Substring(next.Length))).Distinct(Rel.Cmp).ToList();
+			bool flag = below.Any(Markers.Contains);
+			bool flag2 = below.Count == 1 && list.All((string f) => f.Length > next.Length + below[0].Length);
+			if (!flag && (!flag2 || Markers.Contains(below[0]) || !LooksLikeWrapper(firsts[0])))
+			{
+				break;
+			}
+			prefix = next;
+		}
+		list = list.Select((string f) => f.Substring(prefix.Length)).ToList();
+		List<(string, string)> list2 = new List<(string, string)>();
+		List<string> list3 = new List<string>();
+		IEnumerable<IGrouping<string, string>> enumerable = list.GroupBy((string f) => Rel.First(f), Rel.Cmp);
+		string text = SafeFolder(modName);
+		foreach (IGrouping<string, string> item4 in enumerable)
+		{
+			string key = item4.Key;
+			bool flag3 = item4.Count() == 1 && item4.First().Equals(key, StringComparison.OrdinalIgnoreCase);
+			string text2 = key.ToLowerInvariant();
+			bool flag4;
+			switch (text2)
+			{
+			case "bepinex":
+				foreach (string item5 in item4)
+				{
+					list2.Add((Src(item5), "BepInEx/" + Rel.Rest(item5)));
+				}
+				continue;
+			case "spt":
+			case "spt_runtime":
+			case "spt_server":
+				flag4 = true;
+				break;
+			default:
+				flag4 = false;
+				break;
+			}
+			if (flag4)
+			{
+				foreach (string item6 in item4)
+				{
+					list2.Add((Src(item6), Rel.Combine(g.ServerRel, Rel.Rest(item6))));
+				}
+				continue;
+			}
+			switch (text2)
+			{
+			case "user":
+				foreach (string item7 in item4)
+				{
+					list2.Add((Src(item7), Rel.Combine(g.ServerRel, item7)));
+				}
+				continue;
+			case "escapefromtarkov_data":
+				foreach (string item8 in item4)
+				{
+					list2.Add((Src(item8), item8));
+				}
+				continue;
+			case "plugins":
+			case "patchers":
+			case "config":
+				flag4 = true;
+				break;
+			default:
+				flag4 = false;
+				break;
+			}
+			if (flag4)
+			{
+				foreach (string item9 in item4)
+				{
+					list2.Add((Src(item9), "BepInEx/" + item9));
+				}
+				continue;
+			}
+			if (flag3)
+			{
+				string text3 = item4.First();
+				if (IsDoc(text3))
+				{
+					installPlan.Skipped.Add(text3);
+				}
+				else if (text3.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+				{
+					switch (DllInspector.Inspect(Src(text3)).Kind)
+					{
+					case DllKind.ServerMod:
+						list2.Add((Src(text3), Rel.Combine(g.ServerModsRel, text, text3)));
+						break;
+					case DllKind.Patcher:
+						list2.Add((Src(text3), Rel.Combine("BepInEx/patchers", text3)));
+						break;
+					case DllKind.NotManaged:
+						list2.Add((Src(text3), text3));
+						installPlan.Warnings.Add(text3 + ": not a .NET DLL, goes into the game folder.");
+						break;
+					default:
+						list2.Add((Src(text3), Rel.Combine("BepInEx/plugins", text3)));
+						break;
+					}
+				}
+				else
+				{
+					list2.Add((Src(text3), text3));
+					installPlan.Warnings.Add(text3 + " goes straight into the game folder (as the author intended).");
+					if (!GameRootFiles.Contains(text3))
+					{
+						list3.Add(text3);
+					}
+				}
+				continue;
+			}
+			List<DllKind> list4 = (from f in item4
+				where f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+				select DllInspector.Inspect(Src(f)).Kind).ToList();
+			bool flag5 = list4.Contains(DllKind.ServerMod) || item4.Any((string f) => Path.GetFileName(f).Equals("package.json", StringComparison.OrdinalIgnoreCase));
+			bool flag6 = list4.Contains(DllKind.ClientPlugin);
+			bool flag7 = list4.Contains(DllKind.Patcher);
+			bool flag8 = item4.Any((string f) => Rel.Rest(f).StartsWith("bundles/", StringComparison.OrdinalIgnoreCase) || Rel.Rest(f).StartsWith("db/", StringComparison.OrdinalIgnoreCase));
+			string text4;
+			if (flag5 && !flag6)
+			{
+				text4 = g.ServerModsRel;
+			}
+			else if (flag6)
+			{
+				text4 = "BepInEx/plugins";
+			}
+			else if (flag7)
+			{
+				text4 = "BepInEx/patchers";
+			}
+			else if (flag8)
+			{
+				text4 = g.ServerModsRel;
+			}
+			else if (list4.Count > 0)
+			{
+				text4 = "BepInEx/plugins";
+			}
+			else
+			{
+				text4 = "";
+				installPlan.Unknown.Add(key + "/");
+				installPlan.Warnings.Add("Folder \"" + key + "\" doesn't belong to any known area.");
+			}
+			if (flag5 & flag6)
+			{
+				installPlan.Warnings.Add("Folder \"" + key + "\" contains client and server DLLs; it was sorted in as a client plugin.");
+			}
+			foreach (string item10 in item4)
+			{
+				list2.Add((Src(item10), Rel.Combine(text4, item10)));
+			}
+		}
+		if (list3.Count > 0 && list3.Count == list2.Count)
+		{
+			installPlan.Unknown.AddRange(list3);
+		}
+		foreach (var item11 in list2)
+		{
+			var (path, _) = item11;
+			if (item11.Item2.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+			{
+				DllInfo dllInfo = DllInspector.Inspect(path);
+				installPlan.Plugins.AddRange(dllInfo.Plugins.Where((PluginInfo p) => !string.IsNullOrEmpty(p.Guid)));
+				if (dllInfo.Kind == DllKind.ServerMod && dllInfo.Server != null)
+				{
+					installPlan.ServerMods.Add(dllInfo.Server);
+				}
+			}
+		}
+		if (list2.Any(((string src, string dst) t) => Rel.Under(t.dst, g.ServerModsRel) && Path.GetFileName(t.dst).Equals("package.json", StringComparison.OrdinalIgnoreCase)))
+		{
+			installPlan.Warnings.Add("Contains a server mod in the old format (SPT 3.x, package.json). It does not run on SPT 4.");
+		}
+		if (list2.Any(((string src, string dst) t) => Rel.Under(t.dst, "EscapeFromTarkov_Data")))
+		{
+			installPlan.Warnings.Add("Puts files into EscapeFromTarkov_Data (as the author intended).");
+		}
+		foreach (var item12 in list2)
+		{
+			string text5 = RootOf(item12.Item2, g);
+			if (!installPlan.Roots.Contains(text5, Rel.Cmp))
+			{
+				installPlan.Roots.Add(text5);
+			}
+		}
+		foreach (var item13 in list2)
+		{
+			string item = item13.Item1;
+			string item2 = item13.Item2;
+			PlannedFile plannedFile = new PlannedFile
+			{
+				Source = item,
+				Target = Rel.Norm(item2)
+			};
+			if (File.Exists(g.Abs(plannedFile.Target)))
+			{
+				plannedFile.Overwrites = true;
+				ManagedMod managedMod = store.Owner(plannedFile.Target);
+				if (managedMod != null && !hashSet.Contains(plannedFile.Target))
+				{
+					plannedFile.OwnerOfExisting = managedMod.Name;
+				}
+				if (keepConfigs && IsConfig(plannedFile.Target) && (hashSet.Contains(plannedFile.Target) || managedMod == null))
+				{
+					plannedFile.KeepExisting = true;
+				}
+			}
+			installPlan.Files.Add(plannedFile);
+		}
+		List<string> list5 = (from f in installPlan.Files
+			where f.OwnerOfExisting != null
+			select f.OwnerOfExisting).Distinct().ToList();
+		if (list5.Count > 0)
+		{
+			installPlan.Warnings.Add("Overwrites files of: " + string.Join(", ", list5));
+		}
+		return installPlan;
+		string Src(string f)
+		{
+			return Path.Combine(extracted, (prefix + f).Replace('/', Path.DirectorySeparatorChar));
+		}
+	}
 
-        // ---------- planning ----------
+	private static bool LooksLikeWrapper(string folder)
+	{
+		return true;
+	}
 
-        public static InstallPlan Plan(string extracted, GameInfo g, Store store, string modName, bool keepConfigs, IEnumerable<string> ownFilesBefore = null)
-        {
-            var plan = new InstallPlan { ModName = modName, TempDir = extracted };
-            var own = new HashSet<string>(ownFilesBefore ?? Enumerable.Empty<string>(), Rel.Cmp);
+	public static string RootOf(string rel, GameInfo g)
+	{
+		rel = Rel.Norm(rel);
+		string[] array = new string[5] { "BepInEx/plugins", "BepInEx/patchers", "BepInEx/config", g.ServerModsRel, g.ServerPatchersRel };
+		foreach (string text in array)
+		{
+			if (Rel.Under(rel, text) && rel.Length > text.Length)
+			{
+				string p = rel.Substring(text.Length + 1);
+				return Rel.Combine(text, Rel.First(p));
+			}
+		}
+		return rel;
+	}
 
-            var files = Directory.GetFiles(extracted, "*", SearchOption.AllDirectories)
-                .Select(f => Rel.Norm(Path.GetRelativePath(extracted, f)))
-                .Where(f => !f.Split('/').Any(Junk.Contains))
-                .ToList();
-            if (files.Count == 0) { plan.Warnings.Add("The archive is empty."); return plan; }
+	public static bool IsConfig(string rel)
+	{
+		string text = Path.GetFileName(rel).ToLowerInvariant();
+		string extension = Path.GetExtension(text);
+		bool flag = rel.Split('/').Any((string s) => s.Equals("config", StringComparison.OrdinalIgnoreCase) || s.Equals("configs", StringComparison.OrdinalIgnoreCase));
+		if (flag)
+		{
+			bool flag2;
+			switch (extension)
+			{
+			case ".json":
+			case ".toml":
+			case ".yaml":
+			case ".json5":
+			case ".jsonc":
+			case ".txt":
+			case ".yml":
+			case ".cfg":
+			case ".ini":
+				flag2 = true;
+				break;
+			default:
+				flag2 = false;
+				break;
+			}
+			flag = flag2;
+		}
+		if (flag)
+		{
+			return true;
+		}
+		flag = text.StartsWith("config") || text.EndsWith(".cfg");
+		if (flag)
+		{
+			bool flag3;
+			switch (extension)
+			{
+			case ".json":
+			case ".toml":
+			case ".yaml":
+			case ".json5":
+			case ".jsonc":
+			case ".cfg":
+			case ".ini":
+			case ".yml":
+				flag3 = true;
+				break;
+			default:
+				flag3 = false;
+				break;
+			}
+			flag = flag3;
+		}
+		return flag;
+	}
 
-            // nested archives (a zip inside the zip, as some authors do): unpack them in place
-            foreach (var f in files.ToList())
-            {
-                if (!IsArchive(Path.Combine(extracted, f)) || f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) continue;
-                if (files.Count > 3) continue; // only when the archive is basically just the inner archive
-                var innerDir = Extract(Path.Combine(extracted, f), Path.GetDirectoryName(extracted));
-                return Plan(innerDir, g, store, modName, keepConfigs, ownFilesBefore);
-            }
+	private static bool IsDoc(string file)
+	{
+		string name = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
+		string value = Path.GetExtension(file).ToLowerInvariant();
+		if (DocNames.Any((string n) => name.StartsWith(n)))
+		{
+			return true;
+		}
+		return DocExt.Contains(value);
+	}
 
-            // strip wrapper folders: "MyMod-1.2/BepInEx/…" -> "BepInEx/…"
-            string prefix = "";
-            while (true)
-            {
-                var firsts = files.Select(f => Rel.First(Rel.Norm(f.Substring(prefix.Length)))).Distinct(Rel.Cmp).ToList();
-                bool allInOneFolder = firsts.Count == 1 && files.All(f => f.Length > prefix.Length + firsts[0].Length);
-                if (!allInOneFolder || Markers.Contains(firsts[0])) break;
-                string next = prefix + firsts[0] + "/";
-                // only strip if what's inside starts with a known folder, or the folder holds just one more folder
-                var below = files.Select(f => Rel.First(f.Substring(next.Length))).Distinct(Rel.Cmp).ToList();
-                bool belowHasMarker = below.Any(Markers.Contains);
-                bool belowSingleDir = below.Count == 1 && files.All(f => f.Length > next.Length + below[0].Length);
-                if (belowHasMarker || (belowSingleDir && !Markers.Contains(below[0]) && LooksLikeWrapper(firsts[0])))
-                { prefix = next; continue; }
-                break;
-            }
-            files = files.Select(f => f.Substring(prefix.Length)).ToList();
-            string Src(string f) => Path.Combine(extracted, (prefix + f).Replace('/', Path.DirectorySeparatorChar));
+	public static string SafeFolder(string name)
+	{
+		name = (string.IsNullOrWhiteSpace(name) ? "Mod" : name.Trim());
+		foreach (char item in Path.GetInvalidFileNameChars().Concat(new char[3] { '/', '\\', ':' }))
+		{
+			name = name.Replace(item, '_');
+		}
+		if (name.Length <= 60)
+		{
+			return name;
+		}
+		return name.Substring(0, 60);
+	}
+}
 
-            // map
-            var targets = new List<(string src, string dst)>();
-            var looseUnknown = new List<string>();   // loose files next to the game: fine next to a real mod (e.g. a tool .exe), not on their own
-            var groups = files.GroupBy(f => Rel.First(f), Rel.Cmp);
-            string safeName = SafeFolder(modName);
-            foreach (var grp in groups)
-            {
-                string top = grp.Key;
-                bool isFile = grp.Count() == 1 && grp.First().Equals(top, StringComparison.OrdinalIgnoreCase);
-                string lower = top.ToLowerInvariant();
+public class InstallPlan
+{
+	public string ModName;
 
-                if (lower == "bepinex") foreach (var f in grp) targets.Add((Src(f), "BepInEx/" + Rel.Rest(f)));
-                else if (lower is "spt" or "spt_runtime" or "spt_server") foreach (var f in grp) targets.Add((Src(f), Rel.Combine(g.ServerRel, Rel.Rest(f))));
-                else if (lower == "user") foreach (var f in grp) targets.Add((Src(f), Rel.Combine(g.ServerRel, f)));
-                else if (lower == "escapefromtarkov_data") foreach (var f in grp) targets.Add((Src(f), f));
-                else if (lower is "plugins" or "patchers" or "config") foreach (var f in grp) targets.Add((Src(f), "BepInEx/" + f));
-                else if (isFile)
-                {
-                    var f = grp.First();
-                    if (IsDoc(f)) { plan.Skipped.Add(f); continue; }
-                    if (f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var kind = DllInspector.Inspect(Src(f)).Kind;
-                        if (kind == DllKind.ServerMod) targets.Add((Src(f), Rel.Combine(g.ServerModsRel, safeName, f)));
-                        else if (kind == DllKind.Patcher) targets.Add((Src(f), Rel.Combine("BepInEx/patchers", f)));
-                        else if (kind == DllKind.NotManaged) { targets.Add((Src(f), f)); plan.Warnings.Add($"{f}: not a .NET DLL, goes into the game folder."); }
-                        else targets.Add((Src(f), Rel.Combine("BepInEx/plugins", f)));
-                    }
-                    else
-                    {
-                        targets.Add((Src(f), f));
-                        plan.Warnings.Add($"{f} goes straight into the game folder (as the author intended).");
-                        if (!GameRootFiles.Contains(f)) looseUnknown.Add(f);
-                    }
-                }
-                else
-                {
-                    // an unknown folder: decide by its content
-                    var dlls = grp.Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)).Select(f => DllInspector.Inspect(Src(f)).Kind).ToList();
-                    bool server = dlls.Contains(DllKind.ServerMod) || grp.Any(f => Path.GetFileName(f).Equals("package.json", StringComparison.OrdinalIgnoreCase));
-                    bool client = dlls.Contains(DllKind.ClientPlugin);
-                    bool patcher = dlls.Contains(DllKind.Patcher);
-                    bool serverData = grp.Any(f => Rel.Rest(f).StartsWith("bundles/", StringComparison.OrdinalIgnoreCase) || Rel.Rest(f).StartsWith("db/", StringComparison.OrdinalIgnoreCase));
-                    string dest;
-                    if (server && !client) dest = g.ServerModsRel;
-                    else if (client) dest = "BepInEx/plugins";
-                    else if (patcher) dest = "BepInEx/patchers";
-                    else if (serverData) dest = g.ServerModsRel;
-                    else if (dlls.Count > 0) dest = "BepInEx/plugins";
-                    else
-                    {
-                        dest = "";
-                        plan.Unknown.Add(top + "/");
-                        plan.Warnings.Add($"Folder \"{top}\" doesn't belong to any known area.");
-                    }
-                    if (server && client) plan.Warnings.Add($"Folder \"{top}\" contains client and server DLLs; it was sorted in as a client plugin.");
-                    foreach (var f in grp) targets.Add((Src(f), Rel.Combine(dest, f)));
-                }
-            }
-            if (looseUnknown.Count > 0 && looseUnknown.Count == targets.Count) plan.Unknown.AddRange(looseUnknown);
+	public List<PlannedFile> Files = new List<PlannedFile>();
 
-            // what it is, roots, warnings
-            foreach (var (src, dst) in targets)
-            {
-                if (!dst.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) continue;
-                var info = DllInspector.Inspect(src);
-                plan.Plugins.AddRange(info.Plugins.Where(p => !string.IsNullOrEmpty(p.Guid)));
-                if (info.Kind == DllKind.ServerMod && info.Server != null) plan.ServerMods.Add(info.Server);
-            }
-            if (targets.Any(t => Rel.Under(t.dst, g.ServerModsRel) && Path.GetFileName(t.dst).Equals("package.json", StringComparison.OrdinalIgnoreCase)))
-                plan.Warnings.Add("Contains a server mod in the old format (SPT 3.x, package.json). It does not run on SPT 4.");
-            if (targets.Any(t => Rel.Under(t.dst, "EscapeFromTarkov_Data")))
-                plan.Warnings.Add("Puts files into EscapeFromTarkov_Data (as the author intended).");
+	public List<string> Skipped = new List<string>();
 
-            foreach (var (src, dst) in targets)
-            {
-                var root = RootOf(dst, g);
-                if (!plan.Roots.Contains(root, Rel.Cmp)) plan.Roots.Add(root);
-            }
+	public List<string> Warnings = new List<string>();
 
-            foreach (var (src, dst) in targets)
-            {
-                var pf = new PlannedFile { Source = src, Target = Rel.Norm(dst) };
-                var abs = g.Abs(pf.Target);
-                if (File.Exists(abs))
-                {
-                    pf.Overwrites = true;
-                    var owner = store.Owner(pf.Target);
-                    if (owner != null && !own.Contains(pf.Target)) pf.OwnerOfExisting = owner.Name;
-                    if (keepConfigs && IsConfig(pf.Target) && (own.Contains(pf.Target) || owner == null)) pf.KeepExisting = true;
-                }
-                plan.Files.Add(pf);
-            }
-            var others = plan.Files.Where(f => f.OwnerOfExisting != null).Select(f => f.OwnerOfExisting).Distinct().ToList();
-            if (others.Count > 0) plan.Warnings.Add("Overwrites files of: " + string.Join(", ", others));
-            return plan;
-        }
+	public List<string> Unknown = new List<string>();
 
-        private static bool LooksLikeWrapper(string folder)
-        {
-            // "SAIN-4.5.1", "mod_v1.2", "release" … around a single folder like "SAIN": strip it
-            return true;
-        }
+	public string Archive;
 
-        /// <summary>The mod-level folder (or single file) a target belongs to, e.g. BepInEx/plugins/SAIN or SPT/user/mods/fika-server.</summary>
-        public static string RootOf(string rel, GameInfo g)
-        {
-            rel = Rel.Norm(rel);
-            foreach (var area in new[] { "BepInEx/plugins", "BepInEx/patchers", "BepInEx/config", g.ServerModsRel, g.ServerPatchersRel })
-            {
-                if (!Rel.Under(rel, area) || rel.Length <= area.Length) continue;
-                var rest = rel.Substring(area.Length + 1);
-                return Rel.Combine(area, Rel.First(rest));
-            }
-            return rel; // anything else: the file itself
-        }
+	public List<string> Roots = new List<string>();
 
-        public static bool IsConfig(string rel)
-        {
-            var name = Path.GetFileName(rel).ToLowerInvariant();
-            var ext = Path.GetExtension(name);
-            if (rel.Split('/').Any(s => s.Equals("config", StringComparison.OrdinalIgnoreCase) || s.Equals("configs", StringComparison.OrdinalIgnoreCase))
-                && ext is ".json" or ".jsonc" or ".json5" or ".cfg" or ".ini" or ".toml" or ".yaml" or ".yml" or ".txt") return true;
-            return (name.StartsWith("config") || name.EndsWith(".cfg")) && ext is ".json" or ".jsonc" or ".json5" or ".cfg" or ".ini" or ".toml" or ".yaml" or ".yml";
-        }
+	public List<PluginInfo> Plugins = new List<PluginInfo>();
 
-        private static bool IsDoc(string file)
-        {
-            var name = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
-            var ext = Path.GetExtension(file).ToLowerInvariant();
-            if (DocNames.Any(n => name.StartsWith(n))) return true;
-            return DocExt.Contains(ext);
-        }
+	public List<PluginInfo> ServerMods = new List<PluginInfo>();
 
-        public static string SafeFolder(string name)
-        {
-            name = string.IsNullOrWhiteSpace(name) ? "Mod" : name.Trim();
-            foreach (var c in Path.GetInvalidFileNameChars().Concat(new[] { '/', '\\', ':' })) name = name.Replace(c, '_');
-            return name.Length > 60 ? name.Substring(0, 60) : name;
-        }
-    }
+	public string TempDir;
+
+	public bool HasClient => Roots.Any((string r) => Rel.Under(r, "BepInEx/plugins") || Rel.Under(r, "BepInEx/patchers"));
+
+	public string MainGuid
+	{
+		get
+		{
+			string text = Plugins.FirstOrDefault()?.Guid;
+			if (text == null)
+			{
+				PluginInfo pluginInfo = ServerMods.FirstOrDefault();
+				if (pluginInfo == null)
+				{
+					return null;
+				}
+				text = pluginInfo.Guid;
+			}
+			return text;
+		}
+	}
+
+	public string MainVersion
+	{
+		get
+		{
+			string text = Plugins.FirstOrDefault()?.Version;
+			if (text == null)
+			{
+				PluginInfo pluginInfo = ServerMods.FirstOrDefault();
+				if (pluginInfo == null)
+				{
+					return null;
+				}
+				text = pluginInfo.Version;
+			}
+			return text;
+		}
+	}
+
+	public bool HasServer(GameInfo g)
+	{
+		return Roots.Any((string r) => Rel.Under(r, g.ServerModsRel) || Rel.Under(r, g.ServerPatchersRel));
+	}
+}
+
+public class PlannedFile
+{
+	public string Source;
+
+	public string Target;
+
+	public bool KeepExisting;
+
+	public bool Overwrites;
+
+	public string OwnerOfExisting;
 }

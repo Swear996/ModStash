@@ -1,246 +1,425 @@
-using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
+using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System;
 
-namespace SptModManager.Core
+namespace SptModManager.Core;
+
+public static class DllInspector
 {
-    public enum DllKind { NotManaged, Library, ClientPlugin, Patcher, ServerMod }
+	public static DllInfo Inspect(string path)
+	{
+		DllInfo dllInfo = new DllInfo();
+		try
+		{
+			using FileStream peStream = File.OpenRead(path);
+			using PEReader pEReader = new PEReader((Stream)peStream);
+			if (!pEReader.HasMetadata)
+			{
+				return dllInfo;
+			}
+			MetadataReader metadataReader = pEReader.GetMetadataReader();
+			dllInfo.Kind = DllKind.Library;
+			if (metadataReader.IsAssembly)
+			{
+				AssemblyDefinition assemblyDefinition = metadataReader.GetAssemblyDefinition();
+				dllInfo.AssemblyName = metadataReader.GetString(assemblyDefinition.Name);
+				dllInfo.AssemblyVersion = assemblyDefinition.Version.ToString();
+			}
+			foreach (AssemblyReferenceHandle assemblyReference in metadataReader.AssemblyReferences)
+			{
+				dllInfo.References.Add(metadataReader.GetString(metadataReader.GetAssemblyReference(assemblyReference).Name));
+			}
+			bool flag = dllInfo.References.Any((string r) => r.Equals("BepInEx", StringComparison.OrdinalIgnoreCase));
+			bool flag2 = dllInfo.References.Any((string r) => r.StartsWith("Mono.Cecil", StringComparison.OrdinalIgnoreCase));
+			bool flag3 = dllInfo.References.Any((string r) => r.StartsWith("SPTarkov.", StringComparison.OrdinalIgnoreCase));
+			foreach (TypeDefinitionHandle typeDefinition in metadataReader.TypeDefinitions)
+			{
+				foreach (CustomAttributeHandle customAttribute2 in metadataReader.GetTypeDefinition(typeDefinition).GetCustomAttributes())
+				{
+					CustomAttribute customAttribute = metadataReader.GetCustomAttribute(customAttribute2);
+					string text = AttributeName(metadataReader, customAttribute);
+					if (text == "BepInDependency")
+					{
+						DependencyInfo d = ReadDependency(metadataReader, customAttribute);
+						if (d != null && !dllInfo.Dependencies.Any((DependencyInfo x) => x.Guid == d.Guid))
+						{
+							dllInfo.Dependencies.Add(d);
+						}
+					}
+					else if (!(text != "BepInPlugin"))
+					{
+						PluginInfo pluginInfo = ReadThreeStrings(metadataReader, customAttribute);
+						if (pluginInfo != null)
+						{
+							dllInfo.Plugins.Add(pluginInfo);
+						}
+					}
+				}
+			}
+			HashSet<string> hashSet = new HashSet<string>(StringComparer.Ordinal);
+			foreach (TypeDefinitionHandle typeDefinition2 in metadataReader.TypeDefinitions)
+			{
+				string text2 = metadataReader.GetString(metadataReader.GetTypeDefinition(typeDefinition2).Namespace);
+				if (!string.IsNullOrEmpty(text2) && !text2.StartsWith("System") && !text2.StartsWith("Microsoft") && !text2.StartsWith("<"))
+				{
+					string[] array = text2.Split('.');
+					hashSet.Add((array.Length > 1) ? (array[0] + "." + array[1]) : array[0]);
+				}
+			}
+			dllInfo.Namespaces = hashSet.Take(40).ToList();
+			if (dllInfo.Plugins.Count > 0)
+			{
+				dllInfo.Kind = DllKind.ClientPlugin;
+			}
+			else if (flag3)
+			{
+				dllInfo.Kind = DllKind.ServerMod;
+				dllInfo.Server = ReadServerMetadata(metadataReader, pEReader);
+				if (dllInfo.Server == null && !HasType(metadataReader, "AbstractModMetadata") && !dllInfo.References.Any((string r) => r.Equals("SPTarkov.DI", StringComparison.OrdinalIgnoreCase)))
+				{
+					dllInfo.Kind = DllKind.Library;
+				}
+			}
+			else if (flag2 && HasMethod(metadataReader, "get_TargetDLLs") && HasMethod(metadataReader, "Patch"))
+			{
+				dllInfo.Kind = DllKind.Patcher;
+			}
+			else if (flag && HasMethod(metadataReader, "get_TargetDLLs"))
+			{
+				dllInfo.Kind = DllKind.Patcher;
+			}
+		}
+		catch
+		{
+		}
+		return dllInfo;
+	}
 
-    public class PluginInfo { public string Guid, Name, Version; }
+	private static string AttributeName(MetadataReader md, CustomAttribute ca)
+	{
+		EntityHandle h;
+		if (ca.Constructor.Kind == HandleKind.MemberReference)
+		{
+			h = md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent;
+		}
+		else
+		{
+			if (ca.Constructor.Kind != HandleKind.MethodDefinition)
+			{
+				return null;
+			}
+			h = md.GetMethodDefinition((MethodDefinitionHandle)ca.Constructor).GetDeclaringType();
+		}
+		return TypeName(md, h);
+	}
 
-    public class DependencyInfo { public string Guid; public bool Hard; public string VersionRange; }
+	private static string TypeName(MetadataReader md, EntityHandle h)
+	{
+		return h.Kind switch
+		{
+			HandleKind.TypeReference => md.GetString(md.GetTypeReference((TypeReferenceHandle)h).Name), 
+			HandleKind.TypeDefinition => md.GetString(md.GetTypeDefinition((TypeDefinitionHandle)h).Name), 
+			_ => null, 
+		};
+	}
 
-    public class DllInfo
-    {
-        public DllKind Kind = DllKind.NotManaged;
-        public List<PluginInfo> Plugins = new List<PluginInfo>();
-        public PluginInfo Server;           // SPT 4 server mod metadata (guid / name / version), when found
-        public List<string> References = new List<string>();
-        public List<DependencyInfo> Dependencies = new List<DependencyInfo>();   // [BepInDependency]
-        public List<string> Namespaces = new List<string>();                     // to find the mod in stack traces
-        public string AssemblyName, AssemblyVersion;
-    }
+	private static PluginInfo ReadThreeStrings(MetadataReader md, CustomAttribute ca)
+	{
+		try
+		{
+			BlobReader blobReader = md.GetBlobReader(ca.Value);
+			if (blobReader.ReadUInt16() != 1)
+			{
+				return null;
+			}
+			return new PluginInfo
+			{
+				Guid = blobReader.ReadSerializedString(),
+				Name = blobReader.ReadSerializedString(),
+				Version = blobReader.ReadSerializedString()
+			};
+		}
+		catch
+		{
+			return null;
+		}
+	}
 
-    /// <summary>Reads what a mod DLL is without loading it: BepInEx plugin (with its GUID / name / version from [BepInPlugin]),
-    /// BepInEx patcher, SPT server mod (with the values of its mod metadata) or a plain library.</summary>
-    public static class DllInspector
-    {
-        public static DllInfo Inspect(string path)
-        {
-            var info = new DllInfo();
-            try
-            {
-                using var fs = File.OpenRead(path);
-                using var pe = new PEReader(fs);
-                if (!pe.HasMetadata) return info;
-                var md = pe.GetMetadataReader();
-                info.Kind = DllKind.Library;
-                if (md.IsAssembly)
-                {
-                    var a = md.GetAssemblyDefinition();
-                    info.AssemblyName = md.GetString(a.Name);
-                    info.AssemblyVersion = a.Version.ToString();
-                }
-                foreach (var h in md.AssemblyReferences) info.References.Add(md.GetString(md.GetAssemblyReference(h).Name));
+	private static DependencyInfo ReadDependency(MetadataReader md, CustomAttribute ca)
+	{
+		try
+		{
+			bool flag = false;
+			if (ca.Constructor.Kind == HandleKind.MemberReference)
+			{
+				BlobReader blobReader = md.GetBlobReader(md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Signature);
+				blobReader.ReadSignatureHeader();
+				int num = blobReader.ReadCompressedInteger();
+				blobReader.ReadSignatureTypeCode();
+				if (num >= 2)
+				{
+					blobReader.ReadSignatureTypeCode();
+					flag = blobReader.ReadSignatureTypeCode() == SignatureTypeCode.String;
+				}
+				else if (num == 1)
+				{
+					return null;
+				}
+			}
+			BlobReader blobReader2 = md.GetBlobReader(ca.Value);
+			if (blobReader2.ReadUInt16() != 1)
+			{
+				return null;
+			}
+			DependencyInfo dependencyInfo = new DependencyInfo
+			{
+				Guid = blobReader2.ReadSerializedString(),
+				Hard = true
+			};
+			if (flag)
+			{
+				dependencyInfo.VersionRange = blobReader2.ReadSerializedString();
+			}
+			else
+			{
+				dependencyInfo.Hard = (blobReader2.ReadInt32() & 2) == 0;
+			}
+			return string.IsNullOrEmpty(dependencyInfo.Guid) ? null : dependencyInfo;
+		}
+		catch
+		{
+			return null;
+		}
+	}
 
-                bool refsBepInEx = info.References.Any(r => r.Equals("BepInEx", StringComparison.OrdinalIgnoreCase));
-                bool refsCecil = info.References.Any(r => r.StartsWith("Mono.Cecil", StringComparison.OrdinalIgnoreCase));
-                bool refsSpt = info.References.Any(r => r.StartsWith("SPTarkov.", StringComparison.OrdinalIgnoreCase));
+	private static bool HasMethod(MetadataReader md, string name)
+	{
+		return md.MethodDefinitions.Any((MethodDefinitionHandle h) => md.GetString(md.GetMethodDefinition(h).Name) == name);
+	}
 
-                // [BepInPlugin("guid", "name", "version")]
-                foreach (var th in md.TypeDefinitions)
-                {
-                    var td = md.GetTypeDefinition(th);
-                    foreach (var ah in td.GetCustomAttributes())
-                    {
-                        var ca = md.GetCustomAttribute(ah);
-                        var an = AttributeName(md, ca);
-                        if (an == "BepInDependency") { var d = ReadDependency(md, ca); if (d != null && !info.Dependencies.Any(x => x.Guid == d.Guid)) info.Dependencies.Add(d); continue; }
-                        if (an != "BepInPlugin") continue;
-                        var p = ReadThreeStrings(md, ca);
-                        if (p != null) info.Plugins.Add(p);
-                    }
-                }
+	private static bool HasType(MetadataReader md, string baseName)
+	{
+		return md.TypeDefinitions.Any((TypeDefinitionHandle h) =>
+		{
+			TypeDefinition typeDefinition = md.GetTypeDefinition(h);
+			return !typeDefinition.BaseType.IsNil && TypeName(md, typeDefinition.BaseType) == baseName;
+		});
+	}
 
-                var ns = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var th in md.TypeDefinitions)
-                {
-                    var n = md.GetString(md.GetTypeDefinition(th).Namespace);
-                    if (string.IsNullOrEmpty(n) || n.StartsWith("System") || n.StartsWith("Microsoft") || n.StartsWith("<")) continue;
-                    var parts = n.Split('.');
-                    ns.Add(parts.Length > 1 ? parts[0] + "." + parts[1] : parts[0]);
-                }
-                info.Namespaces = ns.Take(40).ToList();
+	private static PluginInfo ReadServerMetadata(MetadataReader md, PEReader pe)
+	{
+		foreach (TypeDefinitionHandle typeDefinition2 in md.TypeDefinitions)
+		{
+			TypeDefinition typeDefinition = md.GetTypeDefinition(typeDefinition2);
+			bool flag = !typeDefinition.BaseType.IsNil && TypeName(md, typeDefinition.BaseType) == "AbstractModMetadata";
+			if (!flag)
+			{
+				foreach (FieldDefinitionHandle field in typeDefinition.GetFields())
+				{
+					if (md.GetString(md.GetFieldDefinition(field).Name) == "<ModGuid>k__BackingField")
+					{
+						flag = true;
+						break;
+					}
+				}
+			}
+			if (!flag)
+			{
+				continue;
+			}
+			PluginInfo pluginInfo = new PluginInfo();
+			foreach (MethodDefinitionHandle method in typeDefinition.GetMethods())
+			{
+				MethodDefinition methodDefinition = md.GetMethodDefinition(method);
+				if (methodDefinition.RelativeVirtualAddress != 0)
+				{
+					string text = md.GetString(methodDefinition.Name);
+					byte[] iLBytes;
+					try
+					{
+						iLBytes = pe.GetMethodBody(methodDefinition.RelativeVirtualAddress).GetILBytes();
+					}
+					catch
+					{
+						continue;
+					}
+					if (text == ".ctor")
+					{
+						ScanAssignments(md, iLBytes, pluginInfo);
+					}
+					else if (text.StartsWith("get_"))
+					{
+						ScanGetter(md, iLBytes, text.Substring(4), pluginInfo);
+					}
+				}
+			}
+			if (pluginInfo.Guid != null || pluginInfo.Name != null)
+			{
+				return pluginInfo;
+			}
+		}
+		return null;
+	}
 
-                if (info.Plugins.Count > 0) info.Kind = DllKind.ClientPlugin;
-                else if (refsSpt)
-                {
-                    info.Kind = DllKind.ServerMod;
-                    info.Server = ReadServerMetadata(md, pe);
-                    // helper DLL of a server mod (no metadata of its own) – unless it registers server classes
-                    if (info.Server == null && !HasType(md, "AbstractModMetadata") && !info.References.Any(r => r.Equals("SPTarkov.DI", StringComparison.OrdinalIgnoreCase)))
-                        info.Kind = DllKind.Library;
-                }
-                else if (refsCecil && HasMethod(md, "get_TargetDLLs") && HasMethod(md, "Patch")) info.Kind = DllKind.Patcher;
-                else if (refsBepInEx && HasMethod(md, "get_TargetDLLs")) info.Kind = DllKind.Patcher;
-            }
-            catch { /* not a .NET file or unreadable: NotManaged / Library */ }
-            return info;
-        }
+	private static string Member(MetadataReader md, int token)
+	{
+		try
+		{
+			EntityHandle entityHandle = MetadataTokens.EntityHandle(token);
+			switch (entityHandle.Kind)
+			{
+			case HandleKind.FieldDefinition:
+				return md.GetString(md.GetFieldDefinition((FieldDefinitionHandle)entityHandle).Name);
+			case HandleKind.MethodDefinition:
+				return md.GetString(md.GetMethodDefinition((MethodDefinitionHandle)entityHandle).Name);
+			case HandleKind.MemberReference:
+				return md.GetString(md.GetMemberReference((MemberReferenceHandle)entityHandle).Name);
+			}
+		}
+		catch
+		{
+		}
+		return null;
+	}
 
-        private static string AttributeName(MetadataReader md, CustomAttribute ca)
-        {
-            EntityHandle typeHandle;
-            if (ca.Constructor.Kind == HandleKind.MemberReference) typeHandle = md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent;
-            else if (ca.Constructor.Kind == HandleKind.MethodDefinition) typeHandle = md.GetMethodDefinition((MethodDefinitionHandle)ca.Constructor).GetDeclaringType();
-            else return null;
-            return TypeName(md, typeHandle);
-        }
+	private static string UserString(MetadataReader md, int token)
+	{
+		try
+		{
+			return md.GetUserString(MetadataTokens.UserStringHandle(token & 0xFFFFFF));
+		}
+		catch
+		{
+			return null;
+		}
+	}
 
-        private static string TypeName(MetadataReader md, EntityHandle h)
-        {
-            switch (h.Kind)
-            {
-                case HandleKind.TypeReference: return md.GetString(md.GetTypeReference((TypeReferenceHandle)h).Name);
-                case HandleKind.TypeDefinition: return md.GetString(md.GetTypeDefinition((TypeDefinitionHandle)h).Name);
-                default: return null;
-            }
-        }
+	private static void Assign(PluginInfo res, string member, string value)
+	{
+		if (member == null || value == null)
+		{
+			return;
+		}
+		if (member.Contains("ModGuid"))
+		{
+			if (res.Guid == null)
+			{
+				res.Guid = value;
+			}
+			return;
+		}
+		switch (member)
+		{
+		case "<Name>k__BackingField":
+		case "set_Name":
+		case "Name":
+			if (res.Name == null)
+			{
+				res.Name = value;
+			}
+			return;
+		}
+		if (member.Contains("Version") && !member.Contains("Spt") && !member.Contains("SPT"))
+		{
+			if (res.Version == null)
+			{
+				res.Version = value;
+			}
+		}
+	}
 
-        private static PluginInfo ReadThreeStrings(MetadataReader md, CustomAttribute ca)
-        {
-            try
-            {
-                var r = md.GetBlobReader(ca.Value);
-                if (r.ReadUInt16() != 1) return null;
-                return new PluginInfo { Guid = r.ReadSerializedString(), Name = r.ReadSerializedString(), Version = r.ReadSerializedString() };
-            }
-            catch { return null; }
-        }
+	private static void ScanAssignments(MetadataReader md, byte[] il, PluginInfo res)
+	{
+		string text = null;
+		for (int i = 0; i + 4 < il.Length; i++)
+		{
+			byte b = il[i];
+			int num = BitConverter.ToInt32(il, i + 1);
+			byte b2 = (byte)(num >> 24);
+			if (b == 114 && b2 == 112)
+			{
+				text = UserString(md, num);
+				i += 4;
+			}
+			else if ((b == 125 || b == 40 || b == 111) && (b2 == 4 || b2 == 6 || b2 == 10))
+			{
+				string text2 = Member(md, num);
+				if (text2 != null && (text2.Contains("ModGuid") || text2.Contains("Name") || text2.Contains("Version")) && text != null && !text2.Contains(".ctor"))
+				{
+					Assign(res, text2, text);
+				}
+				if (b == 125 || (text2 != null && text2.StartsWith("set_")))
+				{
+					text = null;
+				}
+				i += 4;
+			}
+		}
+	}
 
-        /// <summary>[BepInDependency("guid", DependencyFlags flags)] or [BepInDependency("guid", "version range")].</summary>
-        private static DependencyInfo ReadDependency(MetadataReader md, CustomAttribute ca)
-        {
-            try
-            {
-                bool secondIsString = false;
-                if (ca.Constructor.Kind == HandleKind.MemberReference)
-                {
-                    var sig = md.GetBlobReader(md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Signature);
-                    sig.ReadSignatureHeader();
-                    int count = sig.ReadCompressedInteger();
-                    sig.ReadSignatureTypeCode();                      // return type (void)
-                    if (count >= 2) { sig.ReadSignatureTypeCode(); secondIsString = sig.ReadSignatureTypeCode() == SignatureTypeCode.String; }
-                    else if (count == 1) return null;
-                }
-                var r = md.GetBlobReader(ca.Value);
-                if (r.ReadUInt16() != 1) return null;
-                var d = new DependencyInfo { Guid = r.ReadSerializedString(), Hard = true };
-                if (secondIsString) d.VersionRange = r.ReadSerializedString();
-                else d.Hard = (r.ReadInt32() & 2) == 0;              // DependencyFlags.SoftDependency = 2
-                return string.IsNullOrEmpty(d.Guid) ? null : d;
-            }
-            catch { return null; }
-        }
+	private static void ScanGetter(MetadataReader md, byte[] il, string prop, PluginInfo res)
+	{
+		for (int i = 0; i + 4 < il.Length; i++)
+		{
+			if (il[i] == 114)
+			{
+				int num = BitConverter.ToInt32(il, i + 1);
+				if (num >> 24 == 112)
+				{
+					Assign(res, prop, UserString(md, num));
+					break;
+				}
+			}
+		}
+	}
+}
 
-        private static bool HasMethod(MetadataReader md, string name)
-            => md.MethodDefinitions.Any(h => md.GetString(md.GetMethodDefinition(h).Name) == name);
+public class DependencyInfo
+{
+	public string Guid;
 
-        private static bool HasType(MetadataReader md, string baseName)
-            => md.TypeDefinitions.Any(h => { var t = md.GetTypeDefinition(h); return !t.BaseType.IsNil && TypeName(md, t.BaseType) == baseName; });
+	public bool Hard;
 
-        /// <summary>SPT 4 server mods describe themselves in a record deriving from AbstractModMetadata, with the values
-        /// assigned in its constructor: ldstr "value" … stfld &lt;ModGuid&gt;k__BackingField. The strings are read from that IL.</summary>
-        private static PluginInfo ReadServerMetadata(MetadataReader md, PEReader pe)
-        {
-            foreach (var th in md.TypeDefinitions)
-            {
-                var td = md.GetTypeDefinition(th);
-                // derived from AbstractModMetadata, or (newer SPT 4.1 mods) its own record with a ModGuid property
-                bool isMeta = !td.BaseType.IsNil && TypeName(md, td.BaseType) == "AbstractModMetadata";
-                if (!isMeta)
-                    foreach (var fh in td.GetFields())
-                        if (md.GetString(md.GetFieldDefinition(fh).Name) == "<ModGuid>k__BackingField") { isMeta = true; break; }
-                if (!isMeta) continue;
-                var res = new PluginInfo();
-                foreach (var mh in td.GetMethods())
-                {
-                    var m = md.GetMethodDefinition(mh);
-                    if (m.RelativeVirtualAddress == 0) continue;
-                    string mname = md.GetString(m.Name);
-                    byte[] il;
-                    try { il = pe.GetMethodBody(m.RelativeVirtualAddress).GetILBytes(); } catch { continue; }
-                    if (mname == ".ctor") ScanAssignments(md, il, res);
-                    else if (mname.StartsWith("get_")) ScanGetter(md, il, mname.Substring(4), res); // expression-bodied overrides: => "value"
-                }
-                if (res.Guid != null || res.Name != null) return res;
-            }
-            return null;
-        }
+	public string VersionRange;
+}
 
-        private static string Member(MetadataReader md, int token)
-        {
-            try
-            {
-                var h = MetadataTokens.EntityHandle(token);
-                switch (h.Kind)
-                {
-                    case HandleKind.FieldDefinition: return md.GetString(md.GetFieldDefinition((FieldDefinitionHandle)h).Name);
-                    case HandleKind.MethodDefinition: return md.GetString(md.GetMethodDefinition((MethodDefinitionHandle)h).Name);
-                    case HandleKind.MemberReference: return md.GetString(md.GetMemberReference((MemberReferenceHandle)h).Name);
-                }
-            }
-            catch { }
-            return null;
-        }
+public class DllInfo
+{
+	public DllKind Kind;
 
-        private static string UserString(MetadataReader md, int token)
-        {
-            try { return md.GetUserString(MetadataTokens.UserStringHandle(token & 0xFFFFFF)); } catch { return null; }
-        }
+	public List<PluginInfo> Plugins = new List<PluginInfo>();
 
-        private static void Assign(PluginInfo res, string member, string value)
-        {
-            if (member == null || value == null) return;
-            if (member.Contains("ModGuid")) res.Guid ??= value;
-            else if (member == "<Name>k__BackingField" || member == "set_Name" || member == "Name") res.Name ??= value;
-            else if (member.Contains("Version") && !member.Contains("Spt") && !member.Contains("SPT")) res.Version ??= value;
-        }
+	public PluginInfo Server;
 
-        private static void ScanAssignments(MetadataReader md, byte[] il, PluginInfo res)
-        {
-            string last = null;
-            for (int i = 0; i + 4 < il.Length; i++)
-            {
-                byte op = il[i];
-                int tok = BitConverter.ToInt32(il, i + 1);
-                byte table = (byte)(tok >> 24);
-                if (op == 0x72 && table == 0x70) { last = UserString(md, tok); i += 4; continue; }          // ldstr
-                if ((op == 0x7D || op == 0x28 || op == 0x6F) && (table == 0x04 || table == 0x06 || table == 0x0A)) // stfld / call / callvirt
-                {
-                    var name = Member(md, tok);
-                    if (name != null && (name.Contains("ModGuid") || name.Contains("Name") || name.Contains("Version")) && last != null && !name.Contains(".ctor"))
-                        Assign(res, name, last);
-                    if (op == 0x7D || (name != null && name.StartsWith("set_"))) last = null; // any store uses up the string
-                    i += 4;
-                }
-            }
-        }
+	public List<string> References = new List<string>();
 
-        private static void ScanGetter(MetadataReader md, byte[] il, string prop, PluginInfo res)
-        {
-            for (int i = 0; i + 4 < il.Length; i++)
-            {
-                if (il[i] != 0x72) continue;
-                int tok = BitConverter.ToInt32(il, i + 1);
-                if ((tok >> 24) != 0x70) continue;
-                Assign(res, prop, UserString(md, tok));
-                return;
-            }
-        }
-    }
+	public List<DependencyInfo> Dependencies = new List<DependencyInfo>();
+
+	public List<string> Namespaces = new List<string>();
+
+	public string AssemblyName;
+
+	public string AssemblyVersion;
+}
+
+public enum DllKind
+{
+	NotManaged,
+	Library,
+	ClientPlugin,
+	Patcher,
+	ServerMod
+}
+
+public class PluginInfo
+{
+	public string Guid;
+
+	public string Name;
+
+	public string Version;
 }
