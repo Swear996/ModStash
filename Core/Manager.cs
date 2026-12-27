@@ -990,13 +990,6 @@ public class Settings
 
 	public string UpdateRepo { get; set; }
 
-	public string CloudFolder { get; set; }
-
-	public DateTime? CloudLastSync { get; set; }
-
-	public DateTime? CloudLastConfigSync { get; set; }
-
-	public DateTime? CloudServerConfigEdited { get; set; }
 }
 
 public static class VersionUtil
