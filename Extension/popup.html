@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><link rel="stylesheet" href="popup.css"></head>
+<body>
+  <header>
+    <strong>ModStash</strong><span id="spt"></span>
+    <button id="check">Check updates</button>
+  </header>
+  <div id="status">Loading…</div>
+  <nav>
+    <button data-f="all" class="on">All <b id="nAll">0</b></button>
+    <button data-f="updates">Updates <b id="nUpd">0</b></button>
+    <input id="q" type="search" placeholder="Search">
+  </nav>
+  <ul id="list"></ul>
+  <script src="api.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

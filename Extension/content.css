@@ -1,0 +1,13 @@
+.modstash-row{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 2px;font-size:12px;font-weight:700;line-height:1.5}
+.modstash-badge,.modstash-btn{padding:2px 8px;border-radius:6px;white-space:nowrap}
+.modstash-btn{background:linear-gradient(135deg,#7c3aed,#4f46e5);color:#fff;border:0;box-shadow:inset 0 0 0 1px #c4b5fd;cursor:pointer;font:inherit}
+.modstash-btn:hover{filter:brightness(1.15)}
+.modstash-btn:disabled{opacity:.7;cursor:default}
+.modstash-ok{background:#166534;color:#dcfce7}
+.modstash-update{background:#d97706;color:#111}
+
+/* Big button under the site's download button. */
+.modstash-big{display:block;width:100%;height:5rem;border-radius:.75rem;border:2px solid #c4b5fd;background:linear-gradient(135deg,#7c3aed,#4f46e5);color:#fff;font-size:1.125rem;font-weight:800;cursor:pointer;box-shadow:0 4px 12px #0008}
+.modstash-big:hover{filter:brightness(1.12)}
+.modstash-big:disabled{opacity:.7;cursor:default}
+.modstash-big-update{border-color:#fde68a;background:linear-gradient(135deg,#f59e0b,#ea580c);color:#111}
