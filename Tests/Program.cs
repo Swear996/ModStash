@@ -1,3 +1,4 @@
+// ModStash 3.8.5
 using SptModManager.Core;
 string samples = args[0], game = args[1];
 int fails = 0;

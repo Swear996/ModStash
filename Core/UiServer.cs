@@ -1,3 +1,4 @@
+// ModStash 3.8.5
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -51,6 +52,8 @@ public class UiServer : IDisposable
 
 		public int VersionId { get; set; }
 
+		public int BuildId { get; set; }
+
 		public int AddonId { get; set; }
 
 		public string Name { get; set; }
@@ -97,7 +100,7 @@ public class UiServer : IDisposable
 		public string Arg { get; set; }
 	}
 
-	public const string AppVersion = "3.8.2";
+	public const string AppVersion = "3.8.5";
 
 	private readonly HttpListener _http = new HttpListener();
 
@@ -274,6 +277,7 @@ public class UiServer : IDisposable
 			});
 		}
 		Task.Run((Func<Task?>)Listen);
+		Task.Run((Func<Task?>)AutoCheck);
 		Task.Run((Func<Task?>)Worker);
 	}
 
@@ -329,6 +333,75 @@ public class UiServer : IDisposable
 		});
 	}
 
+	/// <summary>How often ModStash looks for mod updates by itself.</summary>
+	public static TimeSpan AutoCheckEvery { get; set; } = TimeSpan.FromMinutes(10L);
+
+	/// <summary>Asks for updates again while ModStash stays open. Not during the game.</summary>
+	private async Task AutoCheck()
+	{
+		while (!_stop.IsCancellationRequested)
+		{
+			try
+			{
+				await Task.Delay(AutoCheckEvery, _stop.Token);
+				List<InstalledEntry> entries = _entries;
+				if (_mgr == null || !_updatesChecked || entries.Count == 0 || AnyRunning(GameProcs))
+				{
+					continue;
+				}
+				await _mgr.CheckUpdates(entries, _stop.Token);
+				// the site's update answer misses some mods: compare their version lists too
+				foreach (ApiMod mod in await _api.ModsById(entries.Where((InstalledEntry e) => e.ModId > 0 && e.Update == null && !e.Core).Select((InstalledEntry e) => e.ModId).Distinct().ToList(), _stop.Token))
+				{
+					_modCache[mod.Id] = mod;
+					NoteVersions(mod);
+				}
+				_lastCheck = DateTime.Now;
+			}
+			catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+			{
+				return;
+			}
+			catch (Exception ex)
+			{
+				Log("Automatic update check failed: " + ex.Message);
+			}
+		}
+	}
+
+	/// <summary>A newer version seen anywhere (mod list, mod window) counts as an update for the installed mod.</summary>
+	private void NoteVersions(ApiMod mod, List<ApiVersion> versions = null)
+	{
+		string spt = _mgr?.Game.SptVersion;
+		versions ??= mod?.Versions;
+		if (versions == null || string.IsNullOrEmpty(spt) || !_updatesChecked)
+		{
+			return;
+		}
+		InstalledEntry entry = Find(mod.Guid, mod.Id);
+		if (entry == null || entry.Core || string.IsNullOrEmpty(entry.Version) || entry.Version == "?" || (entry.Key != null && entry.Key.StartsWith("addon:")) || (!string.IsNullOrEmpty(mod.Guid) && entry.Guids.Count > 0 && !entry.Guids.Contains(mod.Guid, StringComparer.OrdinalIgnoreCase)))
+		{
+			return;
+		}
+		ApiVersion best = versions.Where((ApiVersion v) => VersionUtil.Satisfies(v.SptConstraint, spt)).OrderByDescending((ApiVersion v) => v.Version, Comparer<string>.Create(VersionUtil.Compare)).FirstOrDefault();
+		if (best == null || VersionUtil.Compare(best.Version, entry.Version) <= 0 || (entry.Update != null && VersionUtil.Compare(best.Version, entry.Update.NewVersion) <= 0))
+		{
+			return;
+		}
+		entry.Update = new ApiUpdate
+		{
+			Guid = entry.Guids.FirstOrDefault(),
+			Name = mod.Name,
+			ModId = mod.Id,
+			CurrentVersion = entry.Version,
+			NewVersion = best.Version,
+			Link = (best.BuildFor(spt)?.Link ?? best.Link),
+			Size = (best.BuildFor(spt)?.ContentLength ?? best.ContentLength),
+			Reason = "version_list"
+		};
+		Log($"Update seen: {entry.Name} {entry.Version}->{best.Version}");
+	}
+
 	private async Task Listen()
 	{
 		while (!_stop.IsCancellationRequested)
@@ -355,6 +428,11 @@ public class UiServer : IDisposable
 		if (SitePictures.TryHandle(ctx, Token) is Task pictures)
 		{
 			await pictures;
+			return;
+		}
+		if (ModPictures.TryHandle(ctx, Token, _mgr?.Game, (string key) => _entries.FirstOrDefault((InstalledEntry e) => e.Key == key)) is Task own)
+		{
+			await own;
 			return;
 		}
 		HttpListenerRequest request = ctx.Request;
@@ -739,7 +817,7 @@ public class UiServer : IDisposable
 		{
 			EnsureClosed();
 			InstallBody installBody = Body<InstallBody>(req);
-			Job job2 = ((installBody.AddonId > 0) ? AddonJob(installBody.AddonId, installBody.VersionId, installBody.Name) : ModJob(installBody.ModId, installBody.VersionId, installBody.Name));
+			Job job2 = ((installBody.AddonId > 0) ? AddonJob(installBody.AddonId, installBody.VersionId, installBody.Name) : ModJob(installBody.ModId, installBody.VersionId, installBody.Name, installBody.BuildId));
 			Enqueue(job2);
 			return job2;
 		}
@@ -1243,6 +1321,7 @@ public class UiServer : IDisposable
 				int last = Math.Max(1, (kept.Count + perPage - 1) / perPage);
 				int pg = Math.Clamp(QI(req, "page", 1), 1, last);
 				List<ApiMod> slice = kept.Skip((pg - 1) * perPage).Take(perPage).ToList();
+				slice.ForEach((ApiMod m) => NoteVersions(m));
 				await FillDeps(slice.Select(LatestKey));
 				return new
 				{
@@ -1260,6 +1339,7 @@ public class UiServer : IDisposable
 		foreach (ApiMod item in page.Items)
 		{
 			_modCache[item.Id] = item;
+			NoteVersions(item);
 		}
 		await FillDeps(page.Items.Select(LatestKey));
 		return new
@@ -1377,7 +1457,9 @@ public class UiServer : IDisposable
 		{
 			using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
 			cts.CancelAfter(TimeSpan.FromSeconds(60L));
-			return await _api.ModsById((await _api.NewestIds(spt, cts.Token)).Take(30), cts.Token);
+			List<ApiMod> newest = await _api.ModsById((await _api.NewestIds(spt, cts.Token)).Take(30), cts.Token);
+			newest.ForEach((ApiMod m) => NoteVersions(m));
+			return newest;
 		}
 		catch (Exception ex)
 		{
@@ -1482,6 +1564,7 @@ public class UiServer : IDisposable
 			select v.Id).ToHashSet();
 		ApiMod result = mod.Result;
 		_modCache[result.Id] = result;
+		NoteVersions(result, all.Result);
 		InstalledEntry installedEntry = Find(result.Guid, result.Id);
 		return new
 		{
@@ -1513,9 +1596,17 @@ public class UiServer : IDisposable
 					Version = v.Version,
 					SptConstraint = v.SptConstraint,
 					Description = v.Description,
-					ContentLength = v.ContentLength,
+					ContentLength = (v.BuildFor(_mgr?.Game.SptVersion)?.ContentLength ?? v.ContentLength),
 					PublishedAt = v.PublishedAt,
 					Downloads = v.Downloads,
+					builds = ((v.Builds == null || v.Builds.Count < 2) ? null : v.Builds.Where((ApiBuild b) => !string.IsNullOrEmpty(b.Link)).Select((ApiBuild b) => new
+					{
+						Id = b.Id,
+						SptConstraint = b.SptConstraint,
+						ContentLength = b.ContentLength,
+						best = ((ok.Contains(v.Id) || near.Contains(v.Id)) && b == v.BuildFor(_mgr?.Game.SptVersion)),
+						fits = VersionUtil.Satisfies(b.SptConstraint, _mgr?.Game.SptVersion)
+					}).ToList()),
 					fika = v.Fika,
 					compatible = (ok.Contains(v.Id) || near.Contains(v.Id)),
 					nearMatch = near.Contains(v.Id)
@@ -1840,8 +1931,8 @@ public class UiServer : IDisposable
 								ModId = value.Id,
 								CurrentVersion = item2.Version,
 								NewVersion = apiVersion.Version,
-								Link = apiVersion.Link,
-								Size = apiVersion.ContentLength,
+								Link = (apiVersion.BuildFor(_mgr?.Game.SptVersion)?.Link ?? apiVersion.Link),
+								Size = (apiVersion.BuildFor(_mgr?.Game.SptVersion)?.ContentLength ?? apiVersion.ContentLength),
 								Reason = "version_list"
 							};
 							num++;
@@ -2196,10 +2287,12 @@ public class UiServer : IDisposable
 				}
 			}
 		}
+		Dictionary<string, string> pictures = ModPictures.All(_mgr?.Game);
 		return new
 		{
 			items = _entries.Select((InstalledEntry e) =>
 			{
+				string ownPicture = ModPictures.UrlOf(e, pictures);
 				ApiMod apiMod = ((e.ModId > 0 && _modCache.TryGetValue(e.ModId, out var value2)) ? value2 : null);
 				int aid = AddonIdOf(e.Key);
 				ApiAddon apiAddon = ((aid <= 0) ? null : (_addonInfo.TryGetValue(aid, out var value3) ? value3 : _allAddons?.FirstOrDefault((ApiAddon x) => x.Id == aid)));
@@ -2228,7 +2321,8 @@ public class UiServer : IDisposable
 						e.Update.Size
 					}),
 					incompatible = e.Incompatible,
-					thumbnail = (apiMod?.Thumbnail ?? apiAddon?.Thumbnail),
+					thumbnail = (ownPicture ?? apiMod?.Thumbnail ?? apiAddon?.Thumbnail),
+					ownPicture = ownPicture != null,
 					category = apiMod?.Category?.Title,
 					author = (apiMod?.Author ?? apiAddon?.Owner?.Name),
 					page = (apiMod?.Page ?? apiAddon?.DetailUrl),
@@ -3054,7 +3148,7 @@ public class UiServer : IDisposable
 		job.Message = "Done. Restart the server and the game to use it.";
 	}
 
-	private Job ModJob(int modId, int versionId, string name = null)
+	private Job ModJob(int modId, int versionId, string name = null, int buildId = 0)
 	{
 		return new Job
 		{
@@ -3067,6 +3161,10 @@ public class UiServer : IDisposable
 				j.Title = mod.Name;
 				List<ApiVersion> versions = await _api.Versions(modId, null, j.Cts.Token);
 				ApiVersion ver = ((versionId > 0) ? versions.FirstOrDefault((ApiVersion v) => v.Id == versionId) : null);
+				if (buildId > 0)
+				{
+					ver = (ver ?? throw new Exception("This version is no longer on sp-mod.com.")).WithBuild(buildId);
+				}
 				if (ver == null)
 				{
 					List<ApiVersion> list = (string.IsNullOrEmpty(M.Game.SptVersion) ? versions : (await _api.Versions(modId, M.Game.SptVersion, j.Cts.Token)));
@@ -3265,7 +3363,7 @@ public class UiServer : IDisposable
 						ApiVersion apiVersion = (await _api.Versions(e.ModId, null, j.Cts.Token)).FirstOrDefault((ApiVersion x) => x.Version == ver.Version);
 						if (apiVersion != null)
 						{
-							ver.Link = apiVersion.Link;
+							ver.Link = (apiVersion.BuildFor(_mgr?.Game.SptVersion)?.Link ?? apiVersion.Link);
 							ApiVersion apiVersion2 = ver;
 							if (!apiVersion2.ContentLength.HasValue)
 							{

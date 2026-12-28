@@ -1,3 +1,4 @@
+// ModStash 3.8.5
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -48,6 +49,15 @@ public static class DllInspector
 						if (d != null && !dllInfo.Dependencies.Any((DependencyInfo x) => x.Guid == d.Guid))
 						{
 							dllInfo.Dependencies.Add(d);
+						}
+					}
+					else if (text == "BepInIncompatibility")
+					{
+						BlobReader blob = metadataReader.GetBlobReader(customAttribute.Value);
+						string other = (blob.ReadUInt16() == 1) ? blob.ReadSerializedString() : null;
+						if (!string.IsNullOrEmpty(other))
+						{
+							dllInfo.Incompatible.Add(other);
 						}
 					}
 					else if (!(text != "BepInPlugin"))
@@ -323,6 +333,14 @@ public static class DllInspector
 			}
 			return;
 		}
+		if (member.Contains("SptVersion"))
+		{
+			if (res.SptRange == null)
+			{
+				res.SptRange = value;
+			}
+			return;
+		}
 		if (member.Contains("Version") && !member.Contains("Spt") && !member.Contains("SPT"))
 		{
 			if (res.Version == null)
@@ -401,6 +419,9 @@ public class DllInfo
 
 	public List<string> Namespaces = new List<string>();
 
+	/// <summary>GUIDs of mods it refuses to run with.</summary>
+	public List<string> Incompatible = new List<string>();
+
 	public string AssemblyName;
 
 	public string AssemblyVersion;
@@ -422,4 +443,7 @@ public class PluginInfo
 	public string Name;
 
 	public string Version;
+
+	/// <summary>SPT versions a server mod accepts.</summary>
+	public string SptRange;
 }

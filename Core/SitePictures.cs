@@ -1,3 +1,4 @@
+// ModStash 3.8.5
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -72,7 +73,7 @@ namespace SptModManager.Core
 
         static string FileOf(string u) => Path.Combine(Dir, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(u))));
 
-        static string TypeOf(byte[] b)
+        internal static string TypeOf(byte[] b)
         {
             if (b.Length < 16) return null;
             if (b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "image/png";
@@ -83,7 +84,7 @@ namespace SptModManager.Core
             return null;
         }
 
-        static async Task<byte[]> Body(HttpListenerRequest req)
+        internal static async Task<byte[]> Body(HttpListenerRequest req)
         {
             using var ms = new MemoryStream();
             var buf = new byte[81920]; int n;
@@ -91,9 +92,9 @@ namespace SptModManager.Core
             return ms.ToArray();
         }
 
-        static Task Json(HttpListenerContext c, int code, object o) => Send(c, code, JsonSerializer.SerializeToUtf8Bytes(o), "application/json; charset=utf-8", "no-store");
+        internal static Task Json(HttpListenerContext c, int code, object o) => Send(c, code, JsonSerializer.SerializeToUtf8Bytes(o), "application/json; charset=utf-8", "no-store");
 
-        static async Task Send(HttpListenerContext c, int code, byte[] b, string type, string cache)
+        internal static async Task Send(HttpListenerContext c, int code, byte[] b, string type, string cache)
         {
             var r = c.Response;
             r.StatusCode = code; r.ContentType = type; r.Headers["Cache-Control"] = cache; r.Headers["X-Content-Type-Options"] = "nosniff"; r.ContentLength64 = b.Length;

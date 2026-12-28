@@ -1,3 +1,4 @@
+// ModStash 3.8.5
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -55,6 +56,74 @@ public static class Doctor
 		buffer[4] = "EscapeFromTarkov";
 		buffer[5] = "Player.log";
 		return Path.Combine(buffer);
+	}
+
+	/// <summary>Mods the server or BepInEx will refuse because of the version they were made for.</summary>
+	private static void CheckVersions(GameInfo g, List<InstalledEntry> entries)
+	{
+		bool il2cpp = File.Exists(Path.Combine(g.Root, "GameAssembly.dll"));
+		Dictionary<string, string> have = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		foreach (InstalledEntry e in entries.Where((InstalledEntry x) => x.Enabled))
+		{
+			foreach (KeyValuePair<string, string> v in e.GuidVersions)
+			{
+				have.TryAdd(v.Key, v.Value);
+			}
+		}
+		foreach (InstalledEntry e in entries.Where((InstalledEntry x) => x.Enabled && !x.Core))
+		{
+			string range = string.IsNullOrEmpty(g.SptVersion) ? null : e.SptRanges.FirstOrDefault((string r) => !VersionUtil.Satisfies(r, g.SptVersion));
+			if (range != null)
+			{
+				e.Problems.Add(new Problem
+				{
+					Severity = "error",
+					Source = "Files",
+					Title = "Stops ALL server mods: made for SPT " + range,
+					Detail = $"The server part of {e.Name} only accepts SPT {range}, you have {g.SptVersion}. The SPT server then loads no server mods at all, not only this one.",
+					Fix = "Update it, or disable it until there is a version for your SPT."
+				});
+			}
+			if (il2cpp && e.OldBepInEx)
+			{
+				e.Problems.Add(new Problem
+				{
+					Severity = "error",
+					Source = "Files",
+					Title = "Will not load: this file is for SPT 4",
+					Detail = $"The client part of {e.Name} is built for BepInEx 5 (SPT 4 and older). SPT 5 uses BepInEx 6 and skips it.",
+					Fix = "Reinstall it. If the message stays, there is no file for SPT 5 yet."
+				});
+			}
+			List<InstalledEntry> clash = entries.Where((InstalledEntry o) => o != e && o.Enabled && o.Guids.Any(e.IncompatibleWith.Contains)).ToList();
+			if (clash.Count > 0)
+			{
+				string names = string.Join(" and ", clash.Select((InstalledEntry o) => o.Name));
+				e.Problems.Add(new Problem
+				{
+					Severity = "error",
+					Source = "Files",
+					Title = "Will not load together with " + names,
+					Detail = $"{e.Name} says that it does not work with {names}. BepInEx skips {e.Name} while that is enabled.",
+					Fix = $"Disable {names}, or {e.Name}."
+				});
+			}
+			foreach (DependencyInfo d in e.Dependencies.Where((DependencyInfo x) => x.Hard && !string.IsNullOrWhiteSpace(x.VersionRange)))
+			{
+				if (have.TryGetValue(d.Guid, out string version) && !string.IsNullOrEmpty(version) && !VersionUtil.Satisfies(d.VersionRange, version))
+				{
+					bool spt = d.Guid.StartsWith("com.sptushonka.", StringComparison.OrdinalIgnoreCase);
+					e.Problems.Add(new Problem
+					{
+						Severity = "error",
+						Source = "Files",
+						Title = "Will not load: needs " + (spt ? "SPT" : d.Guid) + " " + d.VersionRange,
+						Detail = $"{e.Name} only accepts {(spt ? "SPT" : d.Guid)} {d.VersionRange}, you have {version}. BepInEx skips it; other mods are not affected.",
+						Fix = "Update it, or wait for a version that fits."
+					});
+				}
+			}
+		}
 	}
 
 	public static DoctorSummary Run(GameInfo g, List<InstalledEntry> entries)
@@ -144,6 +213,7 @@ public static class Doctor
 				}
 			}
 		}
+		CheckVersions(g, entries);
 		HashSet<string> hashSet2 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		try
 		{

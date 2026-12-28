@@ -1,3 +1,4 @@
+// ModStash 3.8.5
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO.Compression;

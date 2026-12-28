@@ -7,13 +7,14 @@ A Windows mod manager for **SPT (Single Player Tarkov)** with built-in browsing 
 
 - Browse, install, update and uninstall mods and addons; client and server parts go to the right folders
 - Enable / disable without deleting, profiles for different mod sets, full undo history with backups
-- Problem check: missing dependencies, broken asset bundles, wrong folder layout, mods that crashed (from the logs)
+- Looks for mod updates by itself while it is open and downloads the file made for your SPT version
+- Problem check: missing dependencies, broken asset bundles, wrong folder layout, mods made for another SPT version, mods that crashed (from the logs)
 - Config editor for BepInEx `.cfg` and JSON settings files, support package, themes, self-update from GitHub releases
 - Optional browser extension: Install buttons and Installed / Update marks right on sp-mod.com
 
 ## Screenshots
 
-sp-mod.com no longer lets programs load its mod pictures, so mods show a coloured tile with their initials.
+sp-mod.com no longer lets programs load its mod pictures, so mods show a coloured tile with their initials. You can give installed mods a picture of your own.
 The Installed, Config editor and Settings pictures are from an earlier version.
 
 **Browse sp-mod.com** – install, update and see dependencies right on the card
@@ -72,3 +73,4 @@ ModStash was written with heavy help from an AI coding assistant (Claude by Anth
 ## License
 
 MIT – see [LICENSE](LICENSE). Third-party parts: [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+<!-- ModStash 3.8.5 -->

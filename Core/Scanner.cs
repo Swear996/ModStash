@@ -1,3 +1,4 @@
+// ModStash 3.8.5
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -319,6 +320,9 @@ public class Scanner
 					into.Assemblies.Add(assembly);
 				}
 			}
+			into.OldBepInEx |= from.OldBepInEx;
+			into.IncompatibleWith.UnionWith(from.IncompatibleWith);
+			into.SptRanges.AddRange(from.SptRanges.Where((string r) => !into.SptRanges.Contains(r)));
 			foreach (string serverRef in from.ServerRefs)
 			{
 				if (!into.ServerRefs.Contains(serverRef, StringComparer.OrdinalIgnoreCase))
@@ -493,6 +497,15 @@ public class Scanner
 				e.PluginNames.Add(plugin.Name);
 			}
 		}
+		if (info.Server?.SptRange != null && !e.SptRanges.Contains(info.Server.SptRange))
+		{
+			e.SptRanges.Add(info.Server.SptRange);
+		}
+		e.IncompatibleWith.UnionWith(info.Incompatible);
+		if (info.Plugins.Count > 0 && info.References.Any((string r) => r.Equals("BepInEx", StringComparison.OrdinalIgnoreCase)))
+		{
+			e.OldBepInEx = true;
+		}
 		if (info.Server?.Name != null && !e.PluginNames.Contains(info.Server.Name))
 		{
 			e.PluginNames.Add(info.Server.Name);
@@ -624,6 +637,15 @@ public class InstalledEntry
 	public List<string> Assemblies = new List<string>();
 
 	public List<string> ServerRefs = new List<string>();
+
+	/// <summary>SPT versions its server part accepts.</summary>
+	public List<string> SptRanges = new List<string>();
+
+	/// <summary>GUIDs of mods its client part refuses to run with.</summary>
+	public HashSet<string> IncompatibleWith = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+	/// <summary>Its client part is built for BepInEx 5 (SPT 4 and older).</summary>
+	public bool OldBepInEx;
 
 	public EntryKind Kind;
 

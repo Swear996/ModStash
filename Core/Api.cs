@@ -1,3 +1,4 @@
+// ModStash 3.8.5
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -1091,6 +1092,52 @@ public class ApiVersion
 
 	[JsonPropertyName("spt_versions")]
 	public List<string> SptVersions { get; set; }
+
+	/// <summary>One version can have several files, each for other SPT versions.</summary>
+	[JsonPropertyName("builds")]
+	public List<ApiBuild> Builds { get; set; }
+
+	/// <summary>The build the user picked by hand. 0 = the one that fits the installed SPT.</summary>
+	[JsonIgnore]
+	public int PickedBuild { get; set; }
+
+	/// <summary>A copy (the original can be cached) that downloads the picked build.</summary>
+	public ApiVersion WithBuild(int build)
+	{
+		if (Builds?.Any((ApiBuild b) => b.Id == build && !string.IsNullOrEmpty(b.Link)) != true)
+		{
+			throw new Exception($"This file of version {Version} is no longer on sp-mod.com.");
+		}
+		ApiVersion copy = (ApiVersion)MemberwiseClone();
+		copy.PickedBuild = build;
+		return copy;
+	}
+
+	/// <summary>The file made for this SPT version. Null when the version has only one file or none fits.</summary>
+	public ApiBuild BuildFor(string sptVersion)
+	{
+		if (PickedBuild > 0 && Builds?.FirstOrDefault((ApiBuild b) => b.Id == PickedBuild && !string.IsNullOrEmpty(b.Link)) is ApiBuild picked)
+		{
+			return picked;
+		}
+		return Builds?.FirstOrDefault((ApiBuild b) => !string.IsNullOrEmpty(b.Link) && VersionUtil.Satisfies(b.SptConstraint, sptVersion))
+			?? Builds?.FirstOrDefault((ApiBuild b) => !string.IsNullOrEmpty(b.Link) && VersionUtil.SameMinor(b.SptConstraint, sptVersion));
+	}
+}
+
+public class ApiBuild
+{
+	[JsonPropertyName("id")]
+	public int Id { get; set; }
+
+	[JsonPropertyName("link")]
+	public string Link { get; set; }
+
+	[JsonPropertyName("content_length")]
+	public long? ContentLength { get; set; }
+
+	[JsonPropertyName("spt_version_constraint")]
+	public string SptConstraint { get; set; }
 }
 
 public class NeedsBrowserException : Exception

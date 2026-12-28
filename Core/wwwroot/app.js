@@ -1,10 +1,11 @@
+// ModStash 3.8.5
 "use strict";
 const TOKEN = new URLSearchParams(location.search).get("t") || "";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1).replace(".0", "") + "k" : String(n ?? 0);
-const fmtSize = b => !b ? "" : b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB";
+const fmtSize = b => !b ? "" : b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : (b < 102400 ? (b / 1024).toFixed(1) : Math.round(b / 1024)) + " KB";
 const fmtDate = d => d ? new Date(d).toLocaleDateString("en-GB") : "";
 const fmtTime = d => d ? new Date(d).toLocaleString("en-GB") : "";
 
@@ -23,6 +24,7 @@ const ICONS = {
   download: '<path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M4 20h16"/>',
   sparkle: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m4 18 5.5-5 3.5 3 3-2.5 4.5 4"/>',
   "check-circle": '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
   "x-circle": '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
   up: '<circle cx="12" cy="12" r="9"/><path d="m8 12 4-4 4 4M12 8v8"/>',
@@ -58,6 +60,7 @@ function hydrateIcons(root = document) {
 
 // Pictures from sp-mod.com come from ModStash's own store, which the browser extension fills.
 function sitePic(url) {
+  if ((url || "").startsWith("/api/modpic?")) return url + "&t=" + TOKEN; // the user's own picture
   return /^https:\/\/files\.sp-mod\.com\/(mods|addons)\//.test(url || "") ? `/api/img?t=${TOKEN}&u=${encodeURIComponent(url)}` : url;
 }
 
@@ -85,12 +88,12 @@ function toast(msg, kind = "", onClick = null) {
 function status(text) { $("#statusText").textContent = text; }
 function fail(e) { console.error(e); toast(e.message || String(e), "bad"); status("Error: " + (e.message || e)); }
 
-function thumbHtml(url, name, badgeTL = "", badgeBL = "", onclick = "") {
+function thumbHtml(url, name, badgeTL = "", badgeBL = "", onclick = "", extra = "") {
   const initials = (name || "?").replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "?";
   let h = 0; for (const c of name || "") h = (h * 31 + c.charCodeAt(0)) % 360;
   const ph = `<div class="ph" style="background:linear-gradient(135deg,hsl(${h},35%,24%),hsl(${(h + 40) % 360},30%,12%))">${esc(initials)}</div>`;
   const img = url ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(url)}" alt="" data-ini="${esc(initials)}" data-h="${h}">` : "";
-  return `<div class="thumb" ${onclick}>${url ? img : ""}${url ? "" : ph}${badgeTL ? `<span class="badge-tl">${badgeTL}</span>` : ""}${badgeBL ? `<span class="badge-bl">${badgeBL}</span>` : ""}</div>`;
+  return `<div class="thumb" ${onclick}>${url ? img : ""}${url ? "" : ph}${badgeTL ? `<span class="badge-tl">${badgeTL}</span>` : ""}${badgeBL ? `<span class="badge-bl">${badgeBL}</span>` : ""}${extra}</div>`;
 }
 document.addEventListener("error", e => {
   const img = e.target;
@@ -164,7 +167,14 @@ async function loadState() {
     if (st.updates) toast(`${st.updates} mod update${st.updates > 1 ? "s" : ""} available – see Installed`, "", () => showTab("installed"));
   }
   if (st.ready && S.installed && !S.instReloading && st.updates !== S.installed.filter(i => i.update).length) {
-    S.instReloading = true; loadInstalled().finally(() => S.instReloading = false);
+    S.instReloading = true;
+    const before = new Set(S.installed.filter(i => i.update).map(i => i.key)), known = S.installed.length > 0;
+    loadInstalled().then(() => {
+      const fresh = S.installed.filter(i => i.update && !before.has(i.key));
+      if (!known || !fresh.length) return;
+      toast(fresh.length === 1 ? `Update for ${fresh[0].name}: ${fresh[0].update.newVersion}` : `${fresh.length} new mod updates – see Installed`, "", () => showTab("installed"));
+      if (S.tab === "browse" && $("#modalBack").hidden && !document.hidden) loadBrowse(1, true); // the cards show it too
+    }).finally(() => S.instReloading = false);
   }
   $("#setupBanner").hidden = !!st.ready;
   renderApp(st.app);
@@ -397,9 +407,9 @@ function cmpVer(a, b) {
   return 0;
 }
 
-async function installMod(modId, versionId, name) {
+async function installMod(modId, versionId, name, buildId = 0) {
   try {
-    const job = await api("install", { body: { modId, versionId, name } });
+    const job = await api("install", { body: { modId, versionId, name, buildId } });
     toast(`"${name || job.title}" added to the queue`, "");
     pollJobs(true);
   } catch (e) { fail(e); }
@@ -424,7 +434,19 @@ async function openMod(id) {
       m.cheat ? `<span class="tag warn">Cheat mod</span>` : ""].join("");
     const best = m.versions.find(v => v.compatible);
     const newer = inst && best && cmpVer(best.version, inst.version) > 0;
-    const vrows = m.versions.map(v => `
+    // A version can have one file per SPT version: list them like sp-mod.com does.
+    const buildRows = v => (v.builds || []).map(b => `
+      <div class="brow">
+        <span class="tag spt ${b.best || b.fits ? "" : "old"}">SPT ${esc(b.sptConstraint || "?")}</span>
+        <span class="bs">${b.contentLength ? fmtSize(b.contentLength) : ""}${b.best ? " · for your SPT" : ""}</span>
+        <button class="btn btn-sm ${b.best ? "btn-accent" : ""}" data-iv="${v.id}" data-build="${b.id}" data-compat="${b.best || b.fits ? 1 : 0}" data-v="${esc(v.version)} (SPT ${esc(b.sptConstraint || "?")})">${icon("download")}${b.best && inst && inst.version === v.version ? "Reinstall" : "Install"}</button>
+      </div>`).join("");
+    const vrows = m.versions.map(v => v.builds?.length > 1 ? `
+      <div class="vrow multi">
+        <span class="v">${esc(v.version)}</span>
+        <details><summary>${v.builds.length} builds · ${fmtDate(v.publishedAt)} · <span class="st">${icon("dl")}${fmtN(v.downloads)}</span></summary><div class="desc">${sanitize(v.description)}</div></details>
+        <div class="builds">${buildRows(v)}</div>
+      </div>` : `
       <div class="vrow">
         <span class="v">${esc(v.version)}</span>
         <span class="tag spt ${v.compatible ? "" : "old"}"${v.nearMatch ? ` title="Made for an older ${esc(S.state?.sptVersion || "")} patch of the same SPT line - usually works"` : ""}>SPT ${esc(v.sptConstraint || "?")}${v.nearMatch ? " ~" : ""}</span>
@@ -461,7 +483,7 @@ async function openMod(id) {
     if (best) $("#mInstall").onclick = () => { closeModal(); installMod(m.id, best.id, m.name); };
     $$("[data-iv]").forEach(b => b.onclick = async () => {
       if (b.dataset.compat !== "1" && !await ask(`Version ${b.dataset.v} is not made for your SPT version. Install anyway?`)) return;
-      closeModal(); installMod(m.id, +b.dataset.iv, m.name + " " + b.dataset.v);
+      closeModal(); installMod(m.id, +b.dataset.iv, m.name + " " + b.dataset.v, +b.dataset.build || 0);
     });
   } catch (e) { closeModal(); fail(e); }
 }
@@ -620,7 +642,7 @@ function renderInstalled() {
     return `
     <div class="icard ${i.enabled ? "" : "off"} ${i.update ? "upd" : ""} ${i.core ? "core" : ""} ${(i.problems || []).some(p => p.severity === "error") ? "perr" : ""} ${S.sel.has(i.key) ? "selected" : ""}">
       ${selBox(i)}
-      ${thumbHtml(i.thumbnail, i.name, "", i.fika ? '<span class="tag fika">Fika</span>' : "", detailsAttr(i))}
+      ${thumbHtml(i.thumbnail, i.name, "", i.fika ? '<span class="tag fika">Fika</span>' : "", detailsAttr(i), picBtns(i))}
       <div class="body">
         <div class="title"><h3 ${detailsAttr(i)} title="${esc(i.name)}">${esc(i.name)}</h3></div>
         <div class="guid" title="${esc((i.guids || []).join(", "))}">${esc((i.guids || []).join(" · ") || "no GUID found")}</div>
@@ -645,6 +667,39 @@ function renderInstalled() {
   }).join("");
   renderBulk();
 }
+
+// ---- own pictures ----
+function picBtns(i) {
+  if (i.core) return "";
+  return `<span class="picbtns"><button class="icon-btn xs" data-setpic="${esc(i.key)}" title="${i.ownPicture ? "Change picture" : "Set your own picture"}">${icon("image")}</button>${i.ownPicture ? `<button class="icon-btn xs" data-delpic="${esc(i.key)}" title="Remove your picture">${icon("x")}</button>` : ""}</span>`;
+}
+// Square and 512 px: sharp enough for every place ModStash shows it, and small.
+async function squarePic(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch { throw new Error("This file is not a picture ModStash can read."); }
+  const side = Math.min(bmp.width, bmp.height), size = Math.min(512, side), c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
+  g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size);
+  return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error("The picture could not be converted.")), "image/webp", .92));
+}
+function pickPic(key) {
+  const f = document.createElement("input"); f.type = "file"; f.accept = "image/*"; f.id = "picFile"; f.hidden = true;
+  $("#picFile")?.remove(); document.body.appendChild(f);
+  f.onchange = async () => {
+    const file = f.files[0]; f.remove();
+    if (!file) return;
+    try { await api("modpic?key=" + encodeURIComponent(key), { body: await squarePic(file), raw: true }); toast("Picture set", "good"); await loadInstalled(); } catch (e) { fail(e); }
+  };
+  f.click();
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest?.("[data-setpic],[data-delpic]");
+  if (!b) return;
+  e.stopImmediatePropagation(); e.preventDefault(); // the picture under it opens the details
+  if (b.dataset.setpic) return pickPic(b.dataset.setpic);
+  try { await api("modpic?key=" + encodeURIComponent(b.dataset.delpic), { method: "DELETE" }); toast("Picture removed"); await loadInstalled(); } catch (x) { fail(x); }
+}, true);
 
 // ---- selection, compact list ----
 S.sel = new Set();

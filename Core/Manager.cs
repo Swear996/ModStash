@@ -1,3 +1,4 @@
+// ModStash 3.8.5
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -93,7 +94,7 @@ public class Manager
 		if (fileOrNull == null)
 		{
 			Log($"Downloading {modName} {version.Version} …");
-			fileOrNull = await Api.Download(version.Link, Path.Combine(DownloadDir, Guid.NewGuid().ToString("N").Substring(0, 8)), progress, ct);
+			fileOrNull = await Api.Download(version.BuildFor(Game.SptVersion)?.Link ?? version.Link, Path.Combine(DownloadDir, Guid.NewGuid().ToString("N").Substring(0, 8)), progress, ct);
 		}
 		Log("Unpacking " + Path.GetFileName(fileOrNull) + " …");
 		Directory.CreateDirectory(TempDir);
@@ -856,7 +857,7 @@ public class Manager
 				if ((item4.Key == null || !item4.Key.StartsWith("addon:") || (item4.GuidVersions.TryGetValue(item3.Guid, out value4) && !string.IsNullOrWhiteSpace(value4))) && (value4 == null || value4 == "?" || VersionUtil.Compare(item3.NewVersion, CleanVersion(value4)) > 0))
 				{
 					installedEntry = item4;
-					if (installedEntry.Update == null)
+					if (installedEntry.Update == null || VersionUtil.Compare(item3.NewVersion, installedEntry.Update.NewVersion) > 0)
 					{
 						installedEntry.Update = item3;
 					}
@@ -935,8 +936,8 @@ public class Manager
 						ModId = m.Id,
 						CurrentVersion = e.Version,
 						NewVersion = apiVersion.Version,
-						Link = apiVersion.Link,
-						Size = apiVersion.ContentLength,
+						Link = (apiVersion.BuildFor(Game.SptVersion)?.Link ?? apiVersion.Link),
+						Size = (apiVersion.BuildFor(Game.SptVersion)?.ContentLength ?? apiVersion.ContentLength),
 						Reason = "newer_version_available"
 					};
 				}

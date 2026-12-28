@@ -1,3 +1,4 @@
+/* ModStash 3.8.5 */
 :root {
   /* ModStash default theme (Midnight Blue + Cyan); other themes overwrite these from app.js */
   --bg: #0d121e;
@@ -293,6 +294,10 @@ select { height: 36px; padding: 0 30px 0 12px; border-radius: var(--radius); bor
 .vrow .v { font-family: var(--mono); font-weight: 700; width: 110px; }
 .vrow details { flex: 1; min-width: 0; color: var(--dim); font-size: 13px; }
 .vrow details summary { cursor: pointer; }
+.vrow.multi { flex-wrap: wrap; }
+.vrow .builds { flex: 0 0 100%; display: flex; flex-direction: column; }
+.brow { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+.brow .bs { flex: 1; color: var(--dim); font-size: 13px; }
 .mtabs { display: flex; gap: 4px; padding: 0 20px; border-bottom: 1px solid var(--line); }
 .mtabs button { background: none; border: none; color: var(--dim); padding: 10px 12px; font-weight: 600; border-bottom: 2px solid transparent; cursor: pointer; }
 .mtabs button.on { color: var(--accent2); border-bottom-color: var(--accent); }
@@ -566,4 +571,6 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid 
 .ask-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .btn-bad { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 700; }
 .btn-bad:hover { filter: brightness(1.12); }
-
+.picbtns { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity .12s; }
+.icard:hover .picbtns, .picbtns:focus-within { opacity: 1; }
+.picbtns .icon-btn { background: rgba(8,12,20,.85); }
