@@ -97,7 +97,7 @@ public class UiServer : IDisposable
 		public string Arg { get; set; }
 	}
 
-	public const string AppVersion = "3.8.1";
+	public const string AppVersion = "3.8.2";
 
 	private readonly HttpListener _http = new HttpListener();
 
@@ -185,6 +185,8 @@ public class UiServer : IDisposable
 	private DateTime? _appChecked;
 
 	private Dictionary<string, int> _cfgCount = new Dictionary<string, int>();
+
+	private readonly Dictionary<string, (DateTime at, Task<List<ApiMod>> task)> _newest = new Dictionary<string, (DateTime at, Task<List<ApiMod>> task)>();
 
 	private readonly Dictionary<string, List<ApiDependency>> _depCache = new Dictionary<string, List<ApiDependency>>();
 
@@ -670,6 +672,8 @@ public class UiServer : IDisposable
 			return _categories;
 		case "mods":
 			return await Mods(req);
+		case "newest":
+			return await NewestReady(req);
 		case "mod":
 			return await ModDetail(int.Parse(parts[1]));
 		case "recommendations":
@@ -1179,6 +1183,16 @@ public class UiServer : IDisposable
 		};
 	}
 
+	/// <summary>Answers as soon as the newest mods are read, so the page can show them.</summary>
+	private async Task<object> NewestReady(HttpListenerRequest req)
+	{
+		string spt = Q(req, "spt");
+		return new
+		{
+			found = (await Newest((spt == "installed") ? _mgr?.Game.SptVersion : spt)).Count
+		};
+	}
+
 	private async Task<object> Mods(HttpListenerRequest req)
 	{
 		string spt = Q(req, "spt");
@@ -1194,8 +1208,13 @@ public class UiServer : IDisposable
 		{
 			await _resultLock.WaitAsync();
 			_resultCache.Clear();
+			lock (_newest)
+			{
+				_newest.Clear();
+			}
 			_resultLock.Release();
 		}
+		bool newestIn = Q(req, "sort") != "-updated_at" || Newest(spt).IsCompleted;
 		ApiPage<ApiMod> page;
 		if (!string.IsNullOrEmpty(Q(req, "ids")))
 		{
@@ -1219,7 +1238,7 @@ public class UiServer : IDisposable
 				List<ApiMod> kept = (await AllResults(Q(req, "q"), spt, Q(req, "sort") ?? "-downloads", QI(req, "category"), QB(req, "fika"))).Where((ApiMod m) => (!hideInstalled || Find(m.Guid, m.Id) == null) && (!hideAds || !m.ContainsAds) && (!hideCheats || !m.CheatNotice)).ToList();
 				if (Q(req, "sort") == "-updated_at")
 				{
-					kept = ByNewestVersion(kept);
+					kept = ByNewestVersion(WithNewest(kept, Q(req, "q"), spt, QI(req, "category"), QB(req, "fika"), (ApiMod m) => (!hideInstalled || Find(m.Guid, m.Id) == null) && (!hideAds || !m.ContainsAds) && (!hideCheats || !m.CheatNotice)));
 				}
 				int last = Math.Max(1, (kept.Count + perPage - 1) / perPage);
 				int pg = Math.Clamp(QI(req, "page", 1), 1, last);
@@ -1230,7 +1249,8 @@ public class UiServer : IDisposable
 					items = slice.Select(ModCard).ToList(),
 					page = pg,
 					lastPage = last,
-					total = kept.Count
+					total = kept.Count,
+					newestIn
 				};
 			}
 			page = Q(req, "sort") == "-updated_at"
@@ -1247,7 +1267,8 @@ public class UiServer : IDisposable
 			items = page.Items.Select(ModCard).ToList(),
 			page = page.Page,
 			lastPage = page.LastPage,
-			total = page.Total
+			total = page.Total,
+			newestIn
 		};
 	}
 
@@ -1284,15 +1305,17 @@ public class UiServer : IDisposable
 			DateTime readBackTo = part.Items.LastOrDefault()?.UpdatedAt ?? DateTime.MaxValue;
 			if (all || seen.Values.Count((ApiMod m) => NewestVersion(m) >= readBackTo) >= need)
 			{
-				sorted = ByNewestVersion(seen.Values);
+				sorted = seen.Values.ToList();
 				break;
 			}
 		}
 		if (sorted == null)
 		{
-			sorted = ByNewestVersion(await AllResults(q, spt, "-updated_at", category, fika));
+			sorted = await AllResults(q, spt, "-updated_at", category, fika);
 			total = sorted.Count;
 		}
+		sorted = ByNewestVersion(WithNewest(sorted, q, spt, category, fika));
+		total = Math.Max(total, sorted.Count);
 		int last = Math.Max(1, (total + perPage - 1) / perPage);
 		return new ApiPage<ApiMod>
 		{
@@ -1301,6 +1324,69 @@ public class UiServer : IDisposable
 			LastPage = last,
 			Total = total
 		};
+	}
+
+	/// <summary>
+	/// sp-mod.com hands out stored API answers that can be half an hour old. Its RSS feed is current, so the mods at the
+	/// top of the feed are read again and put over their old copies. Without the feed the list stays as it was.
+	/// </summary>
+	private IEnumerable<ApiMod> WithNewest(List<ApiMod> mods, string q, string spt, int category, bool fika, Func<ApiMod, bool> keep = null)
+	{
+		Task<List<ApiMod>> reading = Newest(spt);
+		if (!reading.IsCompletedSuccessfully)
+		{
+			return mods; // the page asks again with "newest" once they are here
+		}
+		List<ApiMod> newest = reading.Result;
+		bool everything = string.IsNullOrWhiteSpace(q) && category <= 0 && !fika;
+		Dictionary<int, ApiMod> all = new Dictionary<int, ApiMod>();
+		foreach (ApiMod m in mods)
+		{
+			all[m.Id] = m;
+		}
+		foreach (ApiMod m in newest)
+		{
+			// with a search or filter only known results are refreshed: whether a new mod belongs in it is up to the site
+			if (all.TryGetValue(m.Id, out ApiMod old) ? NewestVersion(m) >= NewestVersion(old) : everything && (keep == null || keep(m)))
+			{
+				all[m.Id] = m;
+			}
+		}
+		return all.Values;
+	}
+
+	/// <summary>Reads the newest mods in the background (the site can take 20 seconds for it) and keeps them for five minutes.</summary>
+	private Task<List<ApiMod>> Newest(string spt)
+	{
+		string key = spt ?? "";
+		lock (_newest)
+		{
+			if (_newest.TryGetValue(key, out (DateTime at, Task<List<ApiMod>> task) value) && (!value.task.IsCompleted || DateTime.UtcNow - value.at < TimeSpan.FromMinutes(5L)))
+			{
+				return value.task;
+			}
+			Task<List<ApiMod>> task = Task.Run(() => ReadNewest(spt));
+			_newest[key] = (DateTime.UtcNow, task);
+			return task;
+		}
+	}
+
+	private async Task<List<ApiMod>> ReadNewest(string spt)
+	{
+		try
+		{
+			using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+			cts.CancelAfter(TimeSpan.FromSeconds(60L));
+			return await _api.ModsById((await _api.NewestIds(spt, cts.Token)).Take(30), cts.Token);
+		}
+		catch (Exception ex)
+		{
+			if (!_stop.IsCancellationRequested)
+			{
+				Log("Newest mods could not be read from the RSS feed: " + ex.Message);
+			}
+			return new List<ApiMod>();
+		}
 	}
 
 	private static (string, string) LatestKey(ApiMod m)

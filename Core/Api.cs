@@ -511,6 +511,25 @@ public class SpModApi
 		return all;
 	}
 
+	/// <summary>
+	/// Mod ids in the site's own "Recently Updated" order, newest first, from its public RSS feed.
+	/// The API's answers can be more than 15 minutes old, the feed is always current.
+	/// </summary>
+	public async Task<List<int>> NewestIds(string sptVersion, CancellationToken ct = default(CancellationToken))
+	{
+		string site = Base.Substring(0, Base.IndexOf("/api/", StringComparison.Ordinal));
+		using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, site + "/mods/rss?order=updated&versions=" + Q(string.IsNullOrWhiteSpace(sptVersion) ? "all" : sptVersion));
+		req.Headers.Accept.ParseAdd("application/rss+xml");
+		req.Headers.Accept.ParseAdd("text/xml");
+		using HttpResponseMessage res = await _http.SendAsync(req, ct).ConfigureAwait(continueOnCapturedContext: false);
+		res.EnsureSuccessStatusCode();
+		System.Xml.Linq.XDocument feed = System.Xml.Linq.XDocument.Parse(await res.Content.ReadAsStringAsync(ct).ConfigureAwait(continueOnCapturedContext: false));
+		return (from item in feed.Descendants("item")
+			select System.Text.RegularExpressions.Regex.Match(item.Element("link")?.Value ?? "", "/mod/(\\d+)") into m
+			where m.Success
+			select int.Parse(m.Groups[1].Value)).Distinct().ToList();
+	}
+
 	public async Task<List<string>> SptVersions(CancellationToken ct = default(CancellationToken))
 	{
 		return (from e in PageOf<JsonElement>(await Get("/spt/versions?per_page=100", ct)).Items
