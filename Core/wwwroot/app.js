@@ -211,13 +211,14 @@ function sptTag(constraint, compatibleHint) {
   return `<span class="tag spt ${ok ? "" : "old"}" title="Made for SPT ${esc(constraint)}">${esc(label)}</span>`;
 }
 function matchesSpt(c, v) {
+  if (c.includes("||")) return c.split("||").some(x => x.trim() && matchesSpt(x, v)); // "~5.0.0 || ~4.1.0": one of them is enough
   const n = s => s.split(".").map(x => parseInt(x) || 0);
   const [a, b, p] = n(v);
   const parts = c.trim().split(/\s+/);
   return parts.every(part => {
     const m = part.match(/^(~|\^|>=|<=|>|<|=)?\s*(\d+)(?:\.(\d+|x))?(?:\.(\d+|x))?/);
     if (!m) return true;
-    const op = m[1] || "~", A = +m[2], B = m[3] === undefined || m[3] === "x" ? null : +m[3], P = m[4] === undefined || m[4] === "x" ? null : +m[4];
+    const op = m[1] || "=", A = +m[2], B = m[3] === undefined || m[3] === "x" ? null : +m[3], P = m[4] === undefined || m[4] === "x" ? null : +m[4];
     const cmp = (A - a) || ((B ?? 0) - b) || ((P ?? 0) - p);
     switch (op) {
       case "~": return A === a && (B === null || B === b) && (P === null || p >= P);
@@ -304,8 +305,18 @@ function refreshStale() {
 window.addEventListener("focus", () => setTimeout(refreshStale, 800)); // let the click that brought you back finish first
 document.addEventListener("visibilitychange", refreshStale);
 
+// sp-mod.com's list can be half an hour old; the newest mods are read separately and slipped in when they are here.
+async function showNewest(seq) {
+  status("Looking for the newest updates …");
+  let r = null;
+  try { r = await api("newest?spt=" + encodeURIComponent($("#bSpt").value)); } catch { }
+  if (seq !== browseSeq) return;
+  status("Ready");
+  if (r?.found && $("#modalBack").hidden) loadBrowse(1, true);
+}
+
 let browseSeq = 0;
-async function loadBrowse(resetPage) {
+async function loadBrowse(resetPage, newestDone) {
   if (!S.state?.ready) { $("#bGrid").innerHTML = ""; $("#bEmpty").hidden = false; $("#bEmpty").textContent = "Choose your SPT game folder above (with EscapeFromTarkov.exe)."; return; }
   if(resetPage===true)S.browse.page = 1;
   const seq = ++browseSeq;
@@ -327,6 +338,7 @@ async function loadBrowse(resetPage) {
     $("#bPrev").disabled = r.page <= 1;
     $("#bNext").disabled = r.page >= r.lastPage;
     status("Ready");
+    if (!r.newestIn && !newestDone && !$("#bFav").checked) showNewest(seq);
   } catch (e) { if (seq === browseSeq) { if(resetPage!==1)$("#bGrid").innerHTML = ""; fail(e); } }
 }    
 
