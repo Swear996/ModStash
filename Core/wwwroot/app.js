@@ -1,4 +1,4 @@
-// ModStash 3.8.5
+// ModStash 3.8.7
 "use strict";
 const TOKEN = new URLSearchParams(location.search).get("t") || "";
 const $ = (s, el = document) => el.querySelector(s);
@@ -217,7 +217,8 @@ function sptTag(constraint, compatibleHint) {
   if (!constraint) return "";
   const mine = S.state?.sptVersion;
   const ok = compatibleHint ?? (mine ? matchesSpt(constraint, mine) : true);
-  const label = ok && mine ? "SPT " + mine : "SPT " + constraint.replace(/[~^>=<\s]+/g, " ").trim().split(" ")[0];
+  const parts = constraint.replace(/[~^>=<|\s]+/g, " ").trim().split(" ");
+  const label = ok && mine ? "SPT " + mine : "SPT " + (parts.find(x => mine && x.split(".")[0] === mine.split(".")[0]) || parts[0]); // "4.1.6 || 5.0.0": show the one of your SPT line
   return `<span class="tag spt ${ok ? "" : "old"}" title="Made for SPT ${esc(constraint)}">${esc(label)}</span>`;
 }
 function matchesSpt(c, v) {
@@ -355,7 +356,9 @@ async function loadBrowse(resetPage, newestDone) {
 async function initBrowseFilters() {
   const spt = S.state?.sptVersion;
   const sel = $("#bSpt");
-  sel.innerHTML = (spt ? `<option value="installed">Your version (SPT ${esc(spt)})</option>` : "") + `<option value="">All SPT Versions</option>`;
+  sel.innerHTML = (spt ? `<option value="installed">Your version (SPT ${esc(spt)})</option><option value="major" title="Also mods made only for another SPT ${esc(spt.split(".")[0])} version">SPT ${esc(spt.split(".")[0])} (all versions)</option>` : "") + `<option value="">All SPT Versions</option>`;
+  // keep the choice between "your version" and "all of SPT 5"
+  try { if (spt && localStorage.getItem("sptmm.spt") === "major") sel.value = "major"; } catch { }
   try {
     const [vers, cats] = await Promise.all([api("spt-versions"), api("categories")]);
     sel.insertAdjacentHTML("beforeend", vers.filter(v => v !== spt).slice(0, 30).map(v => `<option value="${esc(v)}">SPT ${esc(v)}</option>`).join(""));
@@ -364,6 +367,7 @@ async function initBrowseFilters() {
 }
 
 ["#bSpt", "#bCat", "#bSort", "#bPer", "#bHideInst", "#bFika", "#bFav"].forEach(s => $(s).addEventListener("change", () => loadBrowse(true)));
+$("#bSpt").addEventListener("change", e => { try { localStorage.setItem("sptmm.spt", e.target.value); } catch { } });
 $("#bQuery").addEventListener("keydown", e => { if (e.key === "Enter") loadBrowse(true); });
 let qTimer; $("#bQuery").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(() => loadBrowse(true), 450); });
 $("#bClear").onclick = () => { $("#bQuery").value = ""; loadBrowse(true); };

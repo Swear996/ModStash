@@ -1,4 +1,4 @@
-// ModStash 3.8.5
+// ModStash 3.8.7
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -1094,13 +1094,9 @@ public static class VersionUtil
 
 	public static bool SameMinor(string constraint, string sptVersion)
 	{
-		string text = MajorMinor(constraint);
-		string text2 = MajorMinor(sptVersion);
-		if (text != null && text == text2)
-		{
-			return !constraint.Contains("<");
-		}
-		return false;
+		// "~4.1.6 || 5.0.0": one fitting part is enough
+		string mine = MajorMinor(sptVersion);
+		return mine != null && (constraint ?? "").Split("||").Any((string part) => MajorMinor(part) == mine && !part.Contains('<'));
 	}
 
 	public static int Compare(string a, string b)

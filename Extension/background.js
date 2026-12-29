@@ -1,4 +1,4 @@
-// ModStash 3.8.5
+// ModStash 3.8.7
 importScripts("api.js");
 const setup = () => { chrome.alarms.create("poll", { periodInMinutes: 30 }); current(); };
 

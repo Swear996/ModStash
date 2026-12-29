@@ -15,4 +15,4 @@
     <EmbeddedResource Include="wwwroot/**/*" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
-<!-- ModStash 3.8.5 -->
+<!-- ModStash 3.8.7 -->

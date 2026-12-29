@@ -1,4 +1,4 @@
-// ModStash 3.8.5
+// ModStash 3.8.7
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;

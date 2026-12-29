@@ -1,4 +1,4 @@
-// ModStash 3.8.5
+// ModStash 3.8.7
 const $ = s => document.querySelector(s);
 let data = null, filter = "all";
 

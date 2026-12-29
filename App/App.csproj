@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>ModStash</AssemblyName>
     <RootNamespace>SptModManager.App</RootNamespace>
-    <Version>3.8.5</Version>
+    <Version>3.8.7</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Product>ModStash – Mod Manager for SPT</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
@@ -17,4 +17,4 @@
   <ItemGroup><ProjectReference Include="../Core/Core.csproj" /></ItemGroup>
   <ItemGroup><PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" /></ItemGroup>
 </Project>
-<!-- ModStash 3.8.5 -->
+<!-- ModStash 3.8.7 -->

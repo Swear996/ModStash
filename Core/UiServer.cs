@@ -1,4 +1,4 @@
-// ModStash 3.8.5
+// ModStash 3.8.7
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -100,7 +100,7 @@ public class UiServer : IDisposable
 		public string Arg { get; set; }
 	}
 
-	public const string AppVersion = "3.8.5";
+	public const string AppVersion = "3.8.7";
 
 	private readonly HttpListener _http = new HttpListener();
 
@@ -1223,10 +1223,17 @@ public class UiServer : IDisposable
 		}
 	}
 
+	/// <summary>The version a card shows: the newest for your SPT, else for your SPT line (5.x), else the newest of all.</summary>
+	private ApiVersion CardVersion(ApiMod m)
+	{
+		string mine = _mgr?.Game.SptVersion;
+		string major = string.IsNullOrEmpty(mine) ? null : mine.Split('.')[0];
+		return m.Versions?.OrderByDescending((ApiVersion v) => major == null ? 0 : (VersionUtil.Satisfies(v.SptConstraint, mine) ? 2 : (ForLine(v, major) ? 1 : 0))).ThenByDescending((ApiVersion v) => v.Version, Comparer<string>.Create(VersionUtil.Compare)).FirstOrDefault();
+	}
+
 	private object ModCard(ApiMod m)
 	{
-		_ = _mgr?.Game.SptVersion;
-		ApiVersion apiVersion = m.Versions?.OrderByDescending((ApiVersion v) => v.Version, Comparer<string>.Create(VersionUtil.Compare)).FirstOrDefault();
+		ApiVersion apiVersion = CardVersion(m);
 		InstalledEntry installedEntry = Find(m.Guid, m.Id);
 		List<ApiDependency> value;
 		return new
@@ -1261,23 +1268,44 @@ public class UiServer : IDisposable
 		};
 	}
 
+	/// <summary>The page's version filter for the site: "installed" = exactly your SPT, "major" = every version of your SPT line (^5.0.0).</summary>
+	private string SptFilter(string spt)
+	{
+		string mine = _mgr?.Game.SptVersion;
+		return spt switch
+		{
+			"installed" => mine,
+			"major" => string.IsNullOrEmpty(mine) ? null : "^" + mine.Split('.')[0] + ".0.0",
+			_ => spt
+		};
+	}
+
+	/// <summary>Whether a mod has a version for this SPT line ("^5.0.0").</summary>
+	private static bool MadeForLine(ApiMod m, string line)
+	{
+		string major = line.TrimStart('^').Split('.')[0];
+		return m.Versions?.Any((ApiVersion v) => ForLine(v, major)) == true;
+	}
+
+	private static bool ForLine(ApiVersion v, string major)
+	{
+		return System.Text.RegularExpressions.Regex.IsMatch(v.SptConstraint ?? "", "(^|[^\\d.])" + major + "(\\.|$|\\s)");
+	}
+
 	/// <summary>Answers as soon as the newest mods are read, so the page can show them.</summary>
 	private async Task<object> NewestReady(HttpListenerRequest req)
 	{
 		string spt = Q(req, "spt");
 		return new
 		{
-			found = (await Newest((spt == "installed") ? _mgr?.Game.SptVersion : spt)).Count
+			found = (await Newest(SptFilter(spt))).Count
 		};
 	}
 
 	private async Task<object> Mods(HttpListenerRequest req)
 	{
 		string spt = Q(req, "spt");
-		if (spt == "installed")
-		{
-			spt = _mgr?.Game.SptVersion;
-		}
+		spt = SptFilter(spt);
 		int perPage = Math.Clamp(QI(req, "perPage", 20), 5, 60);
 		bool hideInstalled = QB(req, "hideInstalled");
 		bool hideAds = QB(req, "hideAds");
@@ -1457,7 +1485,12 @@ public class UiServer : IDisposable
 		{
 			using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
 			cts.CancelAfter(TimeSpan.FromSeconds(60L));
-			List<ApiMod> newest = await _api.ModsById((await _api.NewestIds(spt, cts.Token)).Take(30), cts.Token);
+			bool line = spt?.StartsWith('^') == true; // the feed knows no version ranges: read it for all and sort out here
+			List<ApiMod> newest = await _api.ModsById((await _api.NewestIds(line ? null : spt, cts.Token)).Take(30), cts.Token);
+			if (line)
+			{
+				newest = newest.Where((ApiMod m) => MadeForLine(m, spt)).ToList();
+			}
 			newest.ForEach((ApiMod m) => NoteVersions(m));
 			return newest;
 		}
@@ -1471,9 +1504,9 @@ public class UiServer : IDisposable
 		}
 	}
 
-	private static (string, string) LatestKey(ApiMod m)
+	private (string, string) LatestKey(ApiMod m)
 	{
-		return (m.Guid, m.Versions?.OrderByDescending((ApiVersion v) => v.Version, Comparer<string>.Create(VersionUtil.Compare)).FirstOrDefault()?.Version);
+		return (m.Guid, CardVersion(m)?.Version);
 	}
 
 	private async Task<List<ApiMod>> AllResults(string q, string spt, string sort, int category, bool fika)

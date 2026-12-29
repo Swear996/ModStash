@@ -1,4 +1,4 @@
-// ModStash 3.8.5
+// ModStash 3.8.7
 using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
