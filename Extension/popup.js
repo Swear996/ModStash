@@ -1,4 +1,4 @@
-// ModStash 3.8.7
+// ModStash 3.8.8
 const $ = s => document.querySelector(s);
 let data = null, filter = "all";
 
@@ -66,3 +66,25 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   render();
 });
 load(false);
+
+// Pictures: what happened last, and the buttons for the sp-mod.com page in front.
+const showStatus = () => chrome.storage.local.get("pictures").then(({ pictures: p }) => {
+  if (p) $("#pics").textContent = `Pictures (${new Date(p.at).toLocaleTimeString()}): ${p.status}`;
+});
+showStatus();
+chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+  if (!/^https:\/\/(www\.)?sp-mod\.com\//.test(tab?.url || "")) return;
+  $("#shots").hidden = false;
+  const run = async retake => {
+    $("#collect").disabled = $("#retake").disabled = true;
+    $("#pics").textContent = "Pictures: working…";
+    const r = await chrome.tabs.sendMessage(tab.id, { type: "collect", retake }).catch(() => ({ error: "reload the sp-mod.com page (F5) and try again" }));
+    $("#pics").textContent = "Pictures: " + (r?.error || (!r?.total ? "no mod pictures on this page"
+      : r.left ? `${r.saved} saved, ${r.left} not possible (${r.problem || "did not load"})`
+      : `all ${r.total} on this page are in ModStash (${r.saved} new)`));
+    $("#collect").disabled = $("#retake").disabled = false;
+  };
+  $("#collect").onclick = () => run(false);
+  $("#retake").onclick = () => run(true);
+});
+chrome.runtime.onMessage.addListener(m => { if (m.type === "progress") $("#pics").textContent = `Pictures: ${m.done} of ${m.total}…`; });

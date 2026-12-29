@@ -10,11 +10,12 @@ A Windows mod manager for **SPT (Single Player Tarkov)** with built-in browsing 
 - Looks for mod updates by itself while it is open and downloads the file made for your SPT version
 - Problem check: missing dependencies, broken asset bundles, wrong folder layout, mods made for another SPT version, mods that crashed (from the logs)
 - Config editor for BepInEx `.cfg` and JSON settings files, support package, themes, self-update from GitHub releases
-- Optional browser extension: Install buttons and Installed / Update marks right on sp-mod.com
+- Optional [browser extension](#browser-extension-optional): **mod pictures in ModStash**, Install buttons and Installed / Update marks right on sp-mod.com
 
 ## Screenshots
 
-sp-mod.com no longer lets programs load its mod pictures, so mods show a coloured tile with their initials. You can give installed mods a picture of your own.
+Mod pictures need the [browser extension](#browser-extension-optional). Without it, mods show a coloured tile with their initials.
+You can also give installed mods a picture of your own.
 The Installed, Config editor and Settings pictures are from an earlier version.
 
 **Browse sp-mod.com** – install, update and see dependencies right on the card
@@ -38,13 +39,43 @@ https://dotnet.microsoft.com/download/dotnet/10.0 → ".NET Desktop Runtime 10.x
 
 ## Browser extension (optional)
 
-The release zip has a `ModStash-Extension` folder for Chrome, Edge and Brave. It adds an **Install** button to the mods on
-sp-mod.com and marks the ones you have as **Installed** or **Update**. ModStash has to be running.
+For Chrome, Edge and Brave. It connects sp-mod.com with ModStash; ModStash has to be running.
 
-1. Open `chrome://extensions` (Edge: `edge://extensions`) and turn on **Developer mode**.
-2. Click **Load unpacked** and choose the `ModStash-Extension` folder. Keep the folder where it is.
+**What it does**
+- **Mod pictures in ModStash** – see below
+- **Install** and **Update** buttons on sp-mod.com: one click and ModStash installs the mod
+- **Installed** / **Update** marks on the mods you have, and a number on the extension icon when updates are waiting
 
-The extension only talks to ModStash on your own PC.
+### Mod pictures
+
+sp-mod.com does not let programs load its mod pictures, so ModStash alone can only show coloured tiles with initials.
+The extension solves this while you browse the site as usual:
+
+1. You open a page on sp-mod.com, for example the mod list. Your browser shows the pictures as always.
+2. The extension takes a screenshot of that tab, cuts the mod pictures out of it and hands them to ModStash.
+3. ModStash keeps them on your PC and shows them from then on, also without the browser.
+
+Good to know:
+- Only pictures you have seen on the site can appear in ModStash. Mods you never scrolled past keep their tile.
+- To get many at once, open a list page, click the extension icon and choose **Get all pictures on this page**. It scrolls through the page once. Keep the tab in front.
+- A picture looks wrong or cut off? Open its page and choose **Retake**.
+- Nothing extra is downloaded from sp-mod.com. Each picture is taken once.
+
+### Install the extension
+
+1. Unzip the release and put the `ModStash-Extension` folder where it can stay.
+2. Open `chrome://extensions` (Edge: `edge://extensions`, Brave: `brave://extensions`) and turn on **Developer mode**.
+3. Click **Load unpacked** and choose the `ModStash-Extension` folder.
+4. Start ModStash and reload sp-mod.com.
+
+**Updating:** ModStash's own update button only replaces `ModStash.exe`. For a new extension, copy the new files over the old
+folder and click the reload arrow on `chrome://extensions`.
+
+### Privacy
+
+The extension sends data only to ModStash on your own PC (`localhost`), never to the internet.
+Your browser will say that it can "read and change all your data on all websites". Browsers require this permission for
+screenshots of a tab. The extension uses it only on sp-mod.com, only while that tab is in front, and throws the rest of the screenshot away.
 
 ## Network access
 
@@ -73,4 +104,4 @@ ModStash was written with heavy help from an AI coding assistant (Claude by Anth
 ## License
 
 MIT – see [LICENSE](LICENSE). Third-party parts: [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
-<!-- ModStash 3.8.7 -->
+<!-- ModStash 3.8.8 -->

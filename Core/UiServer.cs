@@ -1,4 +1,4 @@
-// ModStash 3.8.7
+// ModStash 3.8.8
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -100,7 +100,7 @@ public class UiServer : IDisposable
 		public string Arg { get; set; }
 	}
 
-	public const string AppVersion = "3.8.7";
+	public const string AppVersion = "3.8.8";
 
 	private readonly HttpListener _http = new HttpListener();
 

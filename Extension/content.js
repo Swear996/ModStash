@@ -1,4 +1,4 @@
-// ModStash 3.8.7
+// ModStash 3.8.8
 // Marks mods on sp-mod.com that ModStash has installed.
 let byId = new Map(), byName = new Map(), timer = null, loaded = false;
 const norm = s => (s || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -105,6 +105,8 @@ function decorate(href, heading, detail) {
 }
 
 function mark() {
+  if (!chrome.runtime?.id) return; // the extension was reloaded, a new script has taken over
+  passPictures();
   // List and search cards: the whole card is one link with an h3 inside.
   for (const a of document.querySelectorAll('a[href*="/mod/"]')) {
     const h = a.querySelector("h3");
@@ -119,7 +121,8 @@ function mark() {
 
 async function refresh() {
   const data = await chrome.runtime.sendMessage({ type: "mods" }).catch(() => null);
-  if (!data) return;
+  if (!collecting) { settled.clear(); wanted.clear(); } // ask ModStash again, it may have been restarted or emptied
+  if (!data) return passPictures();
   loaded = true;
   byId = new Map();
   for (const m of data.mods.filter(m => m.id > 0))
@@ -131,8 +134,151 @@ async function refresh() {
   mark();
 }
 
-// The site swaps pages without reloading, so watch for new content.
-new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(mark, 200); })
-  .observe(document.documentElement, { childList: true, subtree: true });
+// Pictures you see on the site are cut out of a screenshot for ModStash, each one once.
+const settled = new Set(); // ModStash has these
+const wanted = new Set();  // ModStash asked for these
+const MIN_SIZE = 100; // smaller ones (search box) would look blurry in ModStash
+const COVERED = "pictures are covered";
+let passing = false, collecting = false, lastScroll = 0, lastPass = 0, retry = null, coveredWait = 5000;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const frame = () => new Promise(r => requestAnimationFrame(r));
+const ask = msg => chrome.runtime.sendMessage(msg);
+const again = ms => { clearTimeout(retry); retry = setTimeout(passPictures, ms); };
+
+// Every mod picture on the page, on screen or not, each address once.
+function allPictures() {
+  const seen = new Set();
+  return [...document.querySelectorAll('img[src^="https://files.sp-mod.com/mods/"], img[src^="https://files.sp-mod.com/addons/"]')].filter(img => {
+    const r = img.getBoundingClientRect();
+    if (r.width < MIN_SIZE || r.height < MIN_SIZE || seen.has(img.src)) return false;
+    seen.add(img.src);
+    return true;
+  });
+}
+
+// Completely on screen and loaded; the others get their turn when you scroll to them.
+function onScreen(img) {
+  const r = img.getBoundingClientRect(), page = document.documentElement;
+  return img.complete && img.naturalWidth > 0 && r.left >= 0 && r.top >= 0 &&
+    r.right <= Math.min(innerWidth, page.clientWidth) && r.bottom <= Math.min(innerHeight, page.clientHeight);
+}
+
+// Nothing (menu, dialog, header) may lie on top of the picture.
+function uncovered(img) {
+  const r = img.getBoundingClientRect();
+  return [0.1, 0.5, 0.9].every(x => [0.1, 0.5, 0.9].every(y =>
+    document.elementFromPoint(r.left + r.width * x, r.top + r.height * y) === img));
+}
+
+// Sorts addresses into settled and wanted. Throws when ModStash does not answer.
+async function askFor(urls) {
+  urls = urls.filter(u => !settled.has(u) && !wanted.has(u));
+  if (!urls.length) return;
+  const r = await ask({ type: "missing", urls });
+  if (!r?.missing) throw new Error(r?.error || "no answer");
+  const need = new Set(r.missing);
+  for (const u of urls) (need.has(u) ? wanted : settled).add(u);
+}
+
+// While you browse: takes what is on screen, as soon as the page rests for a moment.
+async function passPictures() {
+  if (passing || collecting || document.hidden || !chrome.runtime?.id) return;
+  if (!allPictures().some(i => !settled.has(i.src) && onScreen(i))) return;
+  const rest = Math.max(lastScroll + 120, lastPass + 550) - Date.now();
+  if (rest > 0) return again(rest + 5);
+  const error = await pass();
+  if (!chrome.runtime?.id) return;
+  if (error === COVERED) { again(coveredWait); coveredWait = Math.min(coveredWait * 2, 120000); }
+  else { coveredWait = 5000; again(error ? 4000 : 550); } // stops by itself when nothing is left
+}
+
+// One round. Returns an error text, or "" when it worked.
+async function pass() {
+  passing = true;
+  let error = "";
+  try {
+    await askFor(allPictures().filter(onScreen).map(i => i.src));
+    const pics = allPictures().filter(i => wanted.has(i.src) && onScreen(i));
+    if (pics.length) error = await shootPictures(pics);
+  } catch (e) { error = e.message || String(e); }
+  passing = false;
+  lastPass = Date.now();
+  document.documentElement.dataset.modstashPictures = error || "ok";
+  return error;
+}
+
+async function shootPictures(pics) {
+  // "Loaded" is not yet "painted": without this the screenshot can show an empty tile.
+  await Promise.race([Promise.all(pics.map(i => i.decode().catch(() => { }))), sleep(3000)]);
+  const started = Date.now();
+  let cuts = [];
+  try {
+    // For a moment the pictures go on top, without hover zoom and without badges over them.
+    pics.forEach(i => i.classList.add("modstash-shoot"));
+    await frame(); await frame();
+    cuts = pics.filter(i => onScreen(i) && uncovered(i)).map(img => {
+      const r = img.getBoundingClientRect();
+      return { img, url: img.src, x: r.left, y: r.top, w: r.width, h: r.height };
+    });
+    if (!cuts.length) return lastScroll >= started - 120 ? "" : COVERED;
+    const r = await ask({ type: "shoot" });
+    if (!r?.ok) return r?.error || "no answer";
+    // Moved or changed while the screenshot was taken: leave it for the next one.
+    cuts = lastScroll >= started ? [] : cuts.filter(c => {
+      const n = c.img.getBoundingClientRect();
+      return c.img.isConnected && c.img.src === c.url && n.left === c.x && n.top === c.y && n.width === c.w && n.height === c.h && uncovered(c.img);
+    });
+  } finally { pics.forEach(i => i.classList.remove("modstash-shoot")); }
+  const r = await ask({ type: "save", width: innerWidth, cuts: cuts.map(({ url, x, y, w, h }) => ({ url, x, y, w, h })) });
+  for (const url of r?.done || []) { settled.add(url); wanted.delete(url); }
+  return r ? r.error || "" : "no answer";
+}
+
+// Popup button: scrolls through this page once and takes every picture on it.
+async function collect(retake) {
+  if (collecting) return { error: "already working" };
+  collecting = true;
+  const back = scrollY;
+  try {
+    while (passing) await sleep(50);
+    const urls = allPictures().map(i => i.src);
+    if (retake) urls.forEach(u => { settled.delete(u); wanted.add(u); });
+    await askFor(urls);
+    const todo = urls.filter(u => wanted.has(u)), tries = new Map();
+    let problem = "";
+    for (let url; url = todo.find(u => wanted.has(u) && (tries.get(u) || 0) < 4);) {
+      if (document.hidden) { problem = "stopped, the tab was not in front"; break; }
+      tries.set(url, (tries.get(url) || 0) + 1);
+      ask({ type: "progress", done: todo.filter(u => !wanted.has(u)).length, total: todo.length }).catch(() => { });
+      const img = allPictures().find(i => i.src === url);
+      if (!img) continue;
+      img.scrollIntoView({ block: "center", behavior: "instant" });
+      for (let i = 0; i < 60 && !(img.complete && img.naturalWidth); i++) await sleep(100); // loads when it comes into view
+      await sleep(150);
+      problem = await pass();
+      if (problem && problem !== COVERED && !(await ask({ type: "missing", urls: [url] }))?.missing) break; // ModStash is gone
+    }
+    const left = todo.filter(u => wanted.has(u)).length;
+    return { total: urls.length, saved: todo.length - left, left, problem: left ? problem : "" };
+  } catch (e) { return { error: e.message || String(e) }; }
+  finally {
+    collecting = false;
+    scrollTo({ top: back, behavior: "instant" });
+  }
+}
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg.type === "alive") return reply(true);
+  if (msg.type !== "collect") return;
+  collect(!!msg.retake).then(reply);
+  return true;
+});
+
+document.addEventListener("scroll", () => { lastScroll = Date.now(); again(130); }, { capture: true, passive: true });
+addEventListener("resize", () => again(300));
+
+// The site swaps pages without reloading, so watch for new content and loaded pictures.
+function changed() { timer ??= setTimeout(() => { timer = null; mark(); }, 200); }
+document.addEventListener("load", e => { if (e.target.tagName === "IMG") changed(); }, true);
+new MutationObserver(changed).observe(document.documentElement, { childList: true, subtree: true });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 refresh();

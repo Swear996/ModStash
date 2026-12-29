@@ -1,4 +1,4 @@
-// ModStash 3.8.7
+// ModStash 3.8.8
 // ModStash listens on the first free port in 47815-47819.
 const PORTS = [47815, 47816, 47817, 47818, 47819];
 
@@ -9,7 +9,7 @@ async function fetchMods(check) {
     try {
       const res = await fetch(`http://localhost:${p}/api/ext/mods${check ? "?check=1" : ""}`, {
         headers: { "X-ModStash-Ext": "1" },
-        signal: AbortSignal.timeout(check ? 90000 : 5000)
+        signal: AbortSignal.timeout(check ? 90000 : 20000)
       });
       if (!res.ok) continue;
       const data = await res.json();

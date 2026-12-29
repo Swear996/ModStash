@@ -1,4 +1,4 @@
-// ModStash 3.8.7
+// ModStash 3.8.8
 "use strict";
 const TOKEN = new URLSearchParams(location.search).get("t") || "";
 const $ = (s, el = document) => el.querySelector(s);
