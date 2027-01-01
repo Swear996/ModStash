@@ -12,6 +12,8 @@ A Windows mod manager for **SPT (Single Player Tarkov)** with built-in browsing 
 - Config editor for BepInEx `.cfg` and JSON settings files, support package, themes, self-update from GitHub releases
 - Optional [browser extension](#browser-extension-optional): **mod pictures in ModStash**, Install buttons and Installed / Update marks right on sp-mod.com
 
+> **3.8.11 is the last version of ModStash.** It keeps working as it is, but there are no more updates planned.
+
 ## Screenshots
 
 Mod pictures need the [browser extension](#browser-extension-optional). Without it, mods show a coloured tile with their initials.
