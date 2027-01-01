@@ -1,4 +1,4 @@
-// ModStash 3.8.8
+// ModStash 3.8.11
 using SptModManager.Core;
 class Host : IHostBridge {
   public string PickFolder(string t) => null;

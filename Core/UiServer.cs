@@ -1,4 +1,4 @@
-// ModStash 3.8.8
+// ModStash 3.8.11
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -100,7 +100,7 @@ public class UiServer : IDisposable
 		public string Arg { get; set; }
 	}
 
-	public const string AppVersion = "3.8.8";
+	public const string AppVersion = "3.8.11";
 
 	private readonly HttpListener _http = new HttpListener();
 
@@ -891,6 +891,8 @@ public class UiServer : IDisposable
 					string state = job4.State;
 					flag = ((state == "failed" || state == "cancelled") ? true : false);
 				}
+				bool rest = parts.Length > 2 && parts[2] == "rest" && job4.State == "manual" && job4.Items.Where((JobItem x) => x.Unknown != null && x.Unknown.Count > 0).All((JobItem x) => x.CanSkip);
+				flag = flag || rest;
 				if (flag)
 				{
 					EnsureClosed();
@@ -898,7 +900,9 @@ public class UiServer : IDisposable
 					{
 						Title = job4.Title,
 						Run = job4.Run,
-						RetryOf = job4.Id
+						RetryOf = job4.Id,
+						SkipUnknown = rest,
+						Local = (rest ? job4.Items.Where((JobItem x) => x.ManualFile != null).GroupBy((JobItem x) => (x.Mod != null && x.Ver != null) ? (x.Mod.Id + ":" + x.Ver.Version) : "file").ToDictionary((IGrouping<string, JobItem> x) => x.Key, (IGrouping<string, JobItem> x) => x.First().ManualFile) : null)
 					};
 					lock (_jobs)
 					{
@@ -1252,7 +1256,7 @@ public class UiServer : IDisposable
 			ads = m.ContainsAds,
 			cheat = m.CheatNotice,
 			featured = m.Featured,
-			updated = m.UpdatedAt,
+			updated = m.Versions?.Max((ApiVersion v) => v.PublishedAt ?? v.CreatedAt),
 			latest = apiVersion?.Version,
 			latestSpt = apiVersion?.SptConstraint,
 			installed = ((installedEntry == null) ? null : new
@@ -1743,11 +1747,11 @@ public class UiServer : IDisposable
 		}
 		else
 		{
-			source = source.Where(ParentReady);
+			source = source.Where((ApiAddon a) => Parent(a.ModId, a.Versions)?.State == "ready");
 		}
 		List<ApiAddon> list2 = ((Q(req, "sort") ?? "-downloads") switch
 		{
-			"-updated_at" => (IEnumerable<ApiAddon>)source.OrderByDescending((ApiAddon a) => a.UpdatedAt), 
+			"-updated_at" => (IEnumerable<ApiAddon>)source.OrderByDescending((ApiAddon a) => NewestVersion(a.Versions) ?? a.PublishedAt), 
 			"-created_at" => source.OrderByDescending((ApiAddon a) => a.PublishedAt ?? a.UpdatedAt), 
 			"name" => source.OrderBy((ApiAddon a) => a.Name, StringComparer.OrdinalIgnoreCase), 
 			_ => source.OrderByDescending((ApiAddon a) => a.Downloads), 
@@ -1766,8 +1770,6 @@ public class UiServer : IDisposable
 		{
 			items = apiPage2.Items.Select((ApiAddon a) =>
 			{
-				ApiMod apiMod = ((a.ModId > 0 && _modCache.TryGetValue(a.ModId.Value, out var value)) ? value : null);
-				InstalledEntry installedEntry = ((apiMod != null) ? Find(apiMod.Guid, apiMod.Id) : null);
 				InstalledEntry installedEntry2 = _entries.FirstOrDefault((InstalledEntry e) => e.Key == "addon:" + a.Id);
 				return new
 				{
@@ -1779,13 +1781,8 @@ public class UiServer : IDisposable
 					author = a.Owner?.Name,
 					page = a.DetailUrl,
 					ads = a.ContainsAds,
-					updated = a.UpdatedAt,
-					parent = ((apiMod == null) ? null : new
-					{
-						Id = apiMod.Id,
-						Name = apiMod.Name,
-						ready = (installedEntry?.Enabled ?? false)
-					}),
+					updated = NewestVersion(a.Versions),
+					parent = Parent(a.ModId, a.Versions),
 					installed = ((installedEntry2 == null) ? null : new { installedEntry2.Key, installedEntry2.Version })
 				};
 			}).ToList(),
@@ -1801,18 +1798,40 @@ public class UiServer : IDisposable
 			}
 			return value.Name;
 		}
-		bool ParentReady(ApiAddon a)
+	}
+
+	/// <summary>When the newest version was released. An edit of the page is not an update.</summary>
+	private static DateTime? NewestVersion(IEnumerable<ApiAddonVersion> versions)
+	{
+		return versions?.Max((ApiAddonVersion v) => v.PublishedAt);
+	}
+
+	private sealed record AddonParent(int Id, string Name, string State, string Installed, string Needs, int Best)
+	{
+		public bool Ready => State == "ready";
+	}
+
+	/// <summary>
+	/// The mod an addon belongs to, and whether the addon works with it: "ready", "version" (you have another version of
+	/// the mod than the addon is made for), "off" or "missing". Best is the newest addon version that fits, 0 if none does.
+	/// </summary>
+	private AddonParent Parent(int? modId, IEnumerable<ApiAddonVersion> versions)
+	{
+		if (!(modId > 0) || !_modCache.TryGetValue(modId.Value, out ApiMod mod))
 		{
-			if (a.ModId > 0 && _modCache.TryGetValue(a.ModId.Value, out var value))
-			{
-				InstalledEntry installedEntry = Find(value.Guid, value.Id);
-				if (installedEntry != null)
-				{
-					return installedEntry.Enabled;
-				}
-			}
-			return false;
+			return null;
 		}
+		InstalledEntry have = Find(mod.Guid, mod.Id);
+		List<ApiAddonVersion> newestFirst = (versions ?? Enumerable.Empty<ApiAddonVersion>()).OrderByDescending((ApiAddonVersion v) => v.Version, Comparer<string>.Create(VersionUtil.Compare)).ToList();
+		ApiAddonVersion fits = have == null ? null : newestFirst.FirstOrDefault((ApiAddonVersion v) => FitsParent(v, have.Version));
+		string state = have == null ? "missing" : fits == null && newestFirst.Count > 0 ? "version" : have.Enabled ? "ready" : "off";
+		return new AddonParent(mod.Id, mod.Name, state, have?.Version, newestFirst.FirstOrDefault()?.ModConstraint, fits?.Id ?? 0);
+	}
+
+	/// <summary>Only a known difference counts: without a version on either side the addon is not held back.</summary>
+	private static bool FitsParent(ApiAddonVersion v, string installed)
+	{
+		return string.IsNullOrWhiteSpace(v.ModConstraint) || string.IsNullOrWhiteSpace(installed) || installed == "?" || VersionUtil.Satisfies(v.ModConstraint, installed);
 	}
 
 	private async Task<object> AddonDetail(int id)
@@ -1853,18 +1872,11 @@ public class UiServer : IDisposable
 			author = a.Owner?.Name,
 			page = a.DetailUrl,
 			ads = a.ContainsAds,
-			updated = a.UpdatedAt,
-			published = a.PublishedAt,
-			parent = ((parent == null) ? null : new
-			{
-				Id = parent.Id,
-				Name = parent.Name,
-				ready = (installedEntry?.Enabled ?? false),
-				installed = installedEntry?.Version
-			}),
+			updated = NewestVersion(vers.Result),
+			parent = Parent(a.ModId, vers.Result),
 			installed = ((installedEntry2 == null) ? null : new { installedEntry2.Key, installedEntry2.Version, installedEntry2.Enabled }),
 			versions = from v in vers.Result.OrderByDescending((ApiAddonVersion v) => v.Version, Comparer<string>.Create(VersionUtil.Compare))
-				select new { v.Id, v.Version, v.ModConstraint, v.Description, v.ContentLength, v.PublishedAt }
+				select new { v.Id, v.Version, v.ModConstraint, v.Description, v.ContentLength, v.PublishedAt, fits = installedEntry == null || FitsParent(v, installedEntry.Version) }
 		};
 	}
 
@@ -3070,7 +3082,8 @@ public class UiServer : IDisposable
 			InstallPlan installPlan = it.Plan;
 			if (installPlan == null)
 			{
-				installPlan = await M.Prepare(null, it.Ver, it.Name, it.Replace?.Record, Progress(job, it.Name, i, job.Items.Count), job.Cts.Token);
+				string local = (job.Local != null && it.Mod != null && it.Ver != null && job.Local.TryGetValue(it.Mod.Id + ":" + it.Ver.Version, out var lf) && File.Exists(lf)) ? lf : null;
+				installPlan = await M.Prepare(local, it.Ver, it.Name, it.Replace?.Record, Progress(job, it.Name, i, job.Items.Count), job.Cts.Token);
 			}
 			jobItem.Plan = installPlan;
 			Describe(it);
@@ -3096,12 +3109,21 @@ public class UiServer : IDisposable
 
 	private async Task ConfirmAndApply(Job job)
 	{
+		if (job.SkipUnknown)
+		{
+			foreach (JobItem it2 in job.Items.Where((JobItem x) => x.Plan != null && x.Plan.CanSkipUnknown))
+			{
+				it2.Plan.DropUnknown();
+				Describe(it2);
+			}
+		}
 		List<JobItem> list = job.Items.Where((JobItem jobItem2) => jobItem2.Plan != null && jobItem2.Plan.Unknown.Count > 0).ToList();
 		if (list.Count > 0)
 		{
 			foreach (JobItem item in list)
 			{
 				item.Unknown = item.Plan.Unknown.ToList();
+				item.CanSkip = item.Plan.CanSkipUnknown;
 				JobItem jobItem = item;
 				if (jobItem.Page == null)
 				{
@@ -3175,6 +3197,16 @@ public class UiServer : IDisposable
 		finally
 		{
 			_lock.Release();
+		}
+		foreach (string used in job.Local?.Values.ToList() ?? new List<string>())
+		{
+			try
+			{
+				File.Delete(used);
+			}
+			catch
+			{
+			}
 		}
 		job.State = "done";
 		job.Progress = 1.0;
@@ -3453,12 +3485,19 @@ public class UiServer : IDisposable
 			{
 				j.State = "preparing";
 				j.Message = "Unpacking …";
-				InstallPlan installPlan = await M.Prepare(file, null, Path.GetFileNameWithoutExtension(name), null, null, j.Cts.Token);
+				string file2 = ((!File.Exists(file) && j.Local != null && j.Local.TryGetValue("file", out var kept)) ? kept : file);
+				InstallPlan installPlan = await M.Prepare(file2, null, Path.GetFileNameWithoutExtension(name), null, null, j.Cts.Token);
 				InstalledEntry existing = ((installPlan.MainGuid != null) ? Find(installPlan.MainGuid, 0) : null);
 				if (existing?.Record != null)
 				{
-					M.Cleanup(installPlan);
-					installPlan = await M.Prepare(file, null, Path.GetFileNameWithoutExtension(name), existing.Record, null, j.Cts.Token);
+					try
+					{
+						Directory.Delete(installPlan.TempDir, recursive: true);
+					}
+					catch
+					{
+					}
+					installPlan = await M.Prepare(file2, null, Path.GetFileNameWithoutExtension(name), existing.Record, null, j.Cts.Token);
 				}
 				string name2 = installPlan.Plugins.FirstOrDefault()?.Name ?? installPlan.ServerMods.FirstOrDefault()?.Name ?? installPlan.ModName;
 				JobItem jobItem = new JobItem
@@ -3672,6 +3711,12 @@ public class Job
 	public List<string> Notes { get; set; } = new List<string>();
 
 	public string RetryOf { get; set; }
+
+	[JsonIgnore]
+	public bool SkipUnknown;
+
+	[JsonIgnore]
+	public Dictionary<string, string> Local;
 }
 
 public class JobItem
@@ -3717,6 +3762,8 @@ public class JobItem
 	public bool StaysDisabled { get; set; }
 
 	public List<string> Unknown { get; set; }
+
+	public bool CanSkip { get; set; }
 
 	public string ManualFile { get; set; }
 

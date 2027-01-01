@@ -1,4 +1,4 @@
-// ModStash 3.8.8
+// ModStash 3.8.11
 // Marks mods on sp-mod.com that ModStash has installed.
 let byId = new Map(), byName = new Map(), timer = null, loaded = false;
 const norm = s => (s || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");

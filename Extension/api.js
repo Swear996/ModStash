@@ -1,4 +1,4 @@
-// ModStash 3.8.8
+// ModStash 3.8.11
 // ModStash listens on the first free port in 47815-47819.
 const PORTS = [47815, 47816, 47817, 47818, 47819];
 

@@ -1,4 +1,4 @@
-// ModStash 3.8.8
+// ModStash 3.8.11
 "use strict";
 const TOKEN = new URLSearchParams(location.search).get("t") || "";
 const $ = (s, el = document) => el.querySelector(s);
@@ -268,7 +268,7 @@ function modCard(m, opts = {}) {
       <div class="tags">${tags}</div>
       ${opts.compact ? "" : `<div class="teaser">${esc(m.teaser)}</div>`}
       ${depChips(m.deps)}
-      <div class="foot"><span class="stat" title="${m.updated ? "updated " + fmtDate(m.updated) : ""}"><span class="st" title="${(m.downloads || 0).toLocaleString()} downloads">${icon("dl")}${fmtN(m.downloads)}</span><span class="st" title="${(m.endorsements || 0).toLocaleString()} endorsements">${icon("thumb")}${fmtN(m.endorsements || 0)}</span></span>
+      <div class="foot"><span class="stat" title="${m.updated ? "newest version " + fmtDate(m.updated) : ""}"><span class="st" title="${(m.downloads || 0).toLocaleString()} downloads">${icon("dl")}${fmtN(m.downloads)}</span><span class="st" title="${(m.endorsements || 0).toLocaleString()} endorsements">${icon("thumb")}${fmtN(m.endorsements || 0)}</span></span>
         <button class="btn btn-sm" data-act="details" data-id="${m.id}">Versions</button>${btn}</div>
     </div>
     ${opts.compact ? "" : `<button class="fav ${fav ? "on" : ""}" data-act="fav" data-id="${m.id}" title="Favorite">${icon("heart")}</button>`}`;
@@ -492,9 +492,22 @@ async function openMod(id) {
   } catch (e) { closeModal(); fail(e); }
 }
 
-async function installAddon(id, versionId, name, parent) {
-  if (parent && !parent.ready) {
-    if (await ask(`This needs "${parent.name}", which is not installed (or disabled).\n\nInstall "${parent.name}" first?`)) { installMod(parent.id, 0, parent.name); return; }
+// How an addon fits its parent mod: installed and on, the version it is made for, off or missing.
+function parentHtml(p, style = "") {
+  if (!p) return "";
+  const t = { ready: "READY", version: "WRONG VERSION", off: "DISABLED", missing: "MISSING" }[p.state];
+  return `<div class="parent ${p.ready ? "ready" : "missing"}"${style ? ` style="${style}"` : ""}>${icon(p.ready ? "check-circle" : "warn")}<span>Parent:</span><span class="name" data-act="details" data-id="${p.id}" style="cursor:pointer">${esc(p.name)}</span><span class="state">${t}</span></div>`
+    + (p.state === "version" ? `<div class="pneed">${wrongVersion(p)}</div>` : "");
+}
+const wrongVersion = p => `Needs ${esc(p.name)} <b>${esc(p.needs)}</b>, you have <b>${esc(p.installed)}</b>.`;
+
+async function installAddon(id, versionId, name, parent, fits = true) {
+  if (parent && (parent.state === "version" || !fits)) {
+    if (!await ask(`This version of "${name}" is not made for your version of "${parent.name}" (${parent.installed}). It will probably not work.\n\nInstall it anyway?`)) return;
+  } else if (parent?.state === "off") {
+    if (!await ask(`This needs "${parent.name}", which is disabled.\n\nInstall the addon anyway?`)) return;
+  } else if (parent && !parent.ready) {
+    if (await ask(`This needs "${parent.name}", which is not installed.\n\nInstall "${parent.name}" first?`)) { installMod(parent.id, 0, parent.name); return; }
     if (!await ask("Install the addon anyway?")) return;
   }
   try { await api("install", { body: { addonId: id, versionId, name } }); toast(`"${name}" added to the queue`); pollJobs(true); } catch (err) { fail(err); }
@@ -504,16 +517,16 @@ async function openAddon(id) {
   openModal(`<div class="mbody" style="padding:30px"><div class="skeleton" style="min-height:300px"></div></div>`);
   try {
     const a = await api("addondetail/" + id);
-    const inst = a.installed, best = a.versions[0];
+    const inst = a.installed, best = a.versions.find(v => v.id === a.parent?.best) || a.versions[0];
     const tags = [`<span class="tag">Addon</span>`,
       inst ? `<span class="tag fika">Installed ${esc(inst.version || "")}${inst.enabled ? "" : " (disabled)"}</span>` : "",
       inst && best && inst.version !== best.version ? `<span class="tag accent">Newer: ${esc(best.version)}</span>` : "",
       a.ads ? `<span class="tag warn">Contains ads</span>` : ""].join("");
-    const parent = a.parent ? `<div class="parent ${a.parent.ready ? "ready" : "missing"}" style="margin-top:8px">${icon(a.parent.ready ? "check-circle" : "warn")}<span>Parent:</span><span class="name" data-act="details" data-id="${a.parent.id}" style="cursor:pointer">${esc(a.parent.name)}</span><span class="state">${a.parent.ready ? "READY" : "MISSING"}</span></div>` : "";
+    const parent = parentHtml(a.parent, "margin-top:8px");
     const vrows = a.versions.map(v => `
       <div class="vrow">
         <span class="v">${esc(v.version)}</span>
-        ${v.modConstraint ? `<span class="tag spt" title="Version of the parent mod it is made for">Mod ${esc(v.modConstraint)}</span>` : ""}
+        ${v.modConstraint ? `<span class="tag spt ${v.fits ? "" : "old"}" title="Version of the parent mod it is made for">Mod ${esc(v.modConstraint)}</span>` : ""}
         <details><summary>${fmtDate(v.publishedAt)}${v.contentLength ? " · " + fmtSize(v.contentLength) : ""}</summary><div class="desc">${sanitize(v.description)}</div></details>
         <button class="btn btn-sm ${v === best ? "btn-accent" : ""}" data-av="${v.id}" data-v="${esc(v.version)}">${icon("download")}${inst && inst.version === v.version ? "Reinstall" : "Install"}</button>
       </div>`).join("");
@@ -522,7 +535,7 @@ async function openAddon(id) {
         ${thumbHtml(a.thumbnail, a.name)}
         <div style="flex:1;min-width:0">
           <h2>${esc(a.name)}</h2>
-          <div class="by">by <b>${esc(a.author || "?")}</b> · <span class="st">${icon("dl")}${fmtN(a.downloads)}</span>${a.updated ? " · updated " + fmtDate(a.updated) : ""}</div>
+          <div class="by">by <b>${esc(a.author || "?")}</b> · <span class="st">${icon("dl")}${fmtN(a.downloads)}</span>${a.updated ? " · newest version " + fmtDate(a.updated) : ""}</div>
           <div class="tags" style="margin-top:8px">${tags}</div>
           ${parent}
           <div class="teaser" style="margin-top:8px">${esc(a.teaser || "")}</div>
@@ -544,8 +557,8 @@ async function openAddon(id) {
       $$(".mtabs button").forEach(x => x.classList.toggle("on", x === b));
       $("#mt-desc").hidden = b.dataset.mt !== "desc"; $("#mt-vers").hidden = b.dataset.mt !== "vers";
     });
-    if (best) $("#mInstall").onclick = () => { closeModal(); installAddon(a.id, best.id, a.name, a.parent); };
-    $$("[data-av]").forEach(b => b.onclick = () => { closeModal(); installAddon(a.id, +b.dataset.av, a.name, a.parent); });
+    if (best) $("#mInstall").onclick = () => { closeModal(); installAddon(a.id, best.id, a.name, a.parent, best.fits); };
+    $$("[data-av]").forEach(b => b.onclick = () => { closeModal(); installAddon(a.id, +b.dataset.av, a.name, a.parent, a.versions.find(v => v.id === +b.dataset.av)?.fits); });
   } catch (e) { closeModal(); fail(e); }
 }
 
@@ -557,7 +570,7 @@ async function loadAddons(q) {
     if (S.addons.reload) { p.set("reload", "1"); S.addons.reload = false; }
     const r = await api("addons?" + p);
     S.addons.lastPage = r.lastPage;
-    const items = r.items;
+    const items = S.addons.items = r.items;
     $("#aTotal").textContent = r.total + " Addons";
     $("#aPage").textContent = `Page ${r.page} of ${Math.max(1, r.lastPage)}`;
     $("#aPrev").disabled = r.page <= 1; $("#aNext").disabled = r.page >= r.lastPage;
@@ -569,9 +582,9 @@ async function loadAddons(q) {
           <h3 title="${esc(a.name)}" data-act="addon" data-id="${a.id}" style="cursor:pointer">${esc(a.name)}</h3>
           <div class="by">by ${esc(a.author || "?")} · <span class="mono st">${icon("dl")}${fmtN(a.downloads)}</span>${a.updated ? " · " + fmtDate(a.updated) : ""}</div>
           <div class="teaser">${esc(a.teaser)}</div>
-          ${a.parent ? `<div class="parent ${a.parent.ready ? "ready" : "missing"}">${icon(a.parent.ready ? "check-circle" : "warn")}<span>Parent:</span><span class="name" data-act="details" data-id="${a.parent.id}" style="cursor:pointer">${esc(a.parent.name)}</span><span class="state">${a.parent.ready ? "READY" : "MISSING"}</span></div>` : `<div class="parent missing">${icon("info")}<span>No parent mod given</span></div>`}
+          ${a.parent ? parentHtml(a.parent) : `<div class="parent missing">${icon("info")}<span>No parent mod given</span></div>`}
           <div class="foot">
-            <button class="btn ${a.parent?.ready ? "btn-accent" : ""}" style="flex:1;justify-content:center" data-addon="${a.id}" data-name="${esc(a.name)}" data-ready="${a.parent?.ready ? 1 : 0}" data-parent="${esc(a.parent?.name || "")}" data-pid="${a.parent?.id || 0}">${icon("download")}${a.installed ? "Reinstall" : "Install Addon"}</button>
+            <button class="btn ${a.parent?.ready ? "btn-accent" : ""}" style="flex:1;justify-content:center" data-addon="${a.id}">${icon("download")}${a.installed ? "Reinstall" : "Install Addon"}</button>
             <button class="icon-btn" data-url="${esc(a.page)}" title="Open on sp-mod.com">${icon("link")}</button>
           </div>
         </div>
@@ -581,11 +594,8 @@ async function loadAddons(q) {
 $("#aGrid").addEventListener("click", async e => {
   const b = e.target.closest("[data-addon]");
   if (!b) return;
-  if (b.dataset.ready !== "1" && b.dataset.parent) {
-    if (await ask(`This needs "${b.dataset.parent}", which is not installed (or disabled).\n\nInstall "${b.dataset.parent}" first?`)) { installMod(+b.dataset.pid, 0, b.dataset.parent); return; }
-    if (!await ask("Install the addon anyway?")) return;
-  }
-  try { await api("install", { body: { addonId: +b.dataset.addon, name: b.dataset.name } }); toast(`"${b.dataset.name}" added to the queue`); pollJobs(true); } catch (err) { fail(err); }
+  const a = S.addons.items.find(x => x.id === +b.dataset.addon);
+  if (a) installAddon(a.id, a.parent?.best || 0, a.name, a.parent);
 });
 let aTimer; $("#aQuery").addEventListener("input", () => { clearTimeout(aTimer); aTimer = setTimeout(() => { S.addons.page = 1; loadAddons(); }, 450); });
 ["#aSort", "#aFilter"].forEach(s => $(s).addEventListener("change", () => { S.addons.page = 1; loadAddons(); }));
@@ -1213,6 +1223,7 @@ $("#jobList").addEventListener("click", async e => {
 
 function showManual(j) {
   const items = j.items.filter(it => it.unknown?.length);
+  const canRest = items.length > 0 && items.every(it => it.canSkip);
   openModal(`<div class="phead"><div class="h2" style="color:var(--warn)">${icon("warn")}Install by hand</div><span class="grow"></span><button class="icon-btn" data-mclose>${icon("x")}</button></div>
     <div class="mbody probs">
       ${items.map(it => `
@@ -1220,10 +1231,11 @@ function showManual(j) {
         <div class="pc-h"><b>${esc(it.name)}</b>${it.version ? `<span class="tag mono">${esc(it.version)}</span>` : ""}${it.parent ? `<span class="muted">addon for <b>${esc(it.parent)}</b></span>` : ""}</div>
         <div class="pc-d">The manager can't tell where these files belong, so <b>nothing was installed</b>:</div>
         <div class="pc-d mono" style="font-size:12px">${it.unknown.map(u => esc(u)).join("<br>")}</div>
-        <div class="pc-f">${icon("info")}<span>Usually a preset or config for another mod that goes into a folder of that mod, or is loaded through its own settings. Follow the author's instructions${it.instructions ? " below" : " on the mod page"}.</span></div>
+        <div class="pc-f">${icon("info")}<span>${it.canSkip ? `The rest of the mod is clear. "Install the mod without it" leaves only this folder out. If it belongs somewhere, follow` : "Usually a preset or config for another mod that goes into a folder of that mod, or is loaded through its own settings. Follow"} the author's instructions${it.instructions ? " below" : " on the mod page"}.</span></div>
         ${it.instructions ? `<details class="chlog" open><summary>Author's description</summary><div class="cv"><div class="desc">${sanitize(it.instructions)}</div></div></details>` : ""}
         <div class="pc-a row" style="gap:6px">
-          ${it.manualFile ? `<button class="btn btn-accent btn-sm" data-mfile="${esc(it.manualFile)}">${icon("folder")}Show downloaded file</button>` : ""}
+          ${canRest && it === items[0] ? `<button class="btn btn-accent btn-sm" data-mrest>${icon("download")}Install the mod${items.length > 1 ? "s" : ""} without it</button>` : ""}
+          ${it.manualFile ? `<button class="btn ${canRest ? "" : "btn-accent "}btn-sm" data-mfile="${esc(it.manualFile)}">${icon("folder")}Show downloaded file</button>` : ""}
           ${it.page ? `<button class="btn btn-sm" data-url="${esc(it.page)}">${icon("link")}Open page</button>` : ""}
         </div>
         ${it.manualFile ? `<div class="muted" style="font-size:11.5px;margin-top:6px">Saved as ${esc(it.manualFile)}</div>` : ""}
@@ -1231,6 +1243,7 @@ function showManual(j) {
     </div>`);
   $("#modal").onclick = async e => {
     if (e.target.closest("[data-mclose]")) { closeModal(); return; }
+    if (e.target.closest("[data-mrest]")) { closeModal(); await api(`jobs/${j.id}/rest`, { body: {} }).catch(fail); pollJobs(false); return; }
     const f = e.target.closest("[data-mfile]");
     if (f) api("open", { body: { file: f.dataset.mfile } }).catch(fail);
   };

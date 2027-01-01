@@ -1,4 +1,4 @@
-// ModStash 3.8.8
+// ModStash 3.8.11
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -187,6 +187,13 @@ public class Manager
 				}
 			}
 		}
+		if (flag && rec != null && Settings.KeepConfigs)
+		{
+			foreach (PlannedFile file2 in plan.Files.Where((PlannedFile x) => !x.KeepExisting && hashSet.Contains(x.Target) && File.Exists(Game.Abs(x.Target))))
+			{
+				file2.KeepExisting = Installer.IsConfig(file2.Target) || (Installer.IsSettingsLike(file2.Target) && Installer.ChangedSinceInstall(rec, file2.Target, Game.Abs(file2.Target)));
+			}
+		}
 		int num = 0;
 		foreach (PlannedFile file in plan.Files)
 		{
@@ -216,6 +223,7 @@ public class Manager
 		rec.Source = source;
 		rec.Enabled = true;
 		rec.InstalledAt = DateTime.Now;
+		rec.Shipped = Installer.ShippedHashes(plan);
 		HashSet<string> hashSet4 = new HashSet<string>(keepRel, Rel.Cmp);
 		if (Settings.KeepConfigs)
 		{
@@ -241,7 +249,7 @@ public class Manager
 		}
 		Store.Save();
 		transaction.Commit();
-		Log(text + ": " + transaction.Info.Summary + ((num > 0) ? $", kept {num} settings file(s)" : ""));
+		Log(text + ": " + transaction.Info.Summary + ((num > 0) ? $", kept {num} settings file(s)" : "") + ((plan.Skipped.Count > 0) ? (", not copied: " + string.Join(", ", plan.Skipped)) : ""));
 		Cleanup(plan);
 		Transaction.Prune(Game, Settings.KeepBackups);
 		return rec;

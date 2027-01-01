@@ -1,4 +1,4 @@
-// ModStash 3.8.8
+// ModStash 3.8.11
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -121,6 +121,8 @@ public class ManagedMod
 	public DateTime InstalledAt { get; set; } = DateTime.Now;
 
 	public List<string> Dependencies { get; set; } = new List<string>();
+
+	public Dictionary<string, string> Shipped { get; set; } = new Dictionary<string, string>();
 }
 
 public class StoreData

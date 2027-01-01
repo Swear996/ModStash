@@ -1,4 +1,4 @@
-// ModStash 3.8.8
+// ModStash 3.8.11
 using System;
 using System.Diagnostics;
 using System.IO;

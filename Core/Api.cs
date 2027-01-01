@@ -1,4 +1,4 @@
-// ModStash 3.8.8
+// ModStash 3.8.11
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -480,7 +480,7 @@ public class SpModApi
 
 	public async Task<ApiPage<ApiAddon>> Addons(string query, string sort, int page, int perPage = 24, int modId = 0, CancellationToken ct = default(CancellationToken))
 	{
-		string text = $"/addons?per_page={perPage}&page={page}";
+		string text = $"/addons?per_page={perPage}&page={page}&include=versions";
 		if (!string.IsNullOrWhiteSpace(query))
 		{
 			text = text + "&query=" + Q(query.Trim());
@@ -882,6 +882,9 @@ public class ApiAddon
 
 	[JsonPropertyName("mod")]
 	public ApiMod Mod { get; set; }
+
+	[JsonPropertyName("versions")]
+	public List<ApiAddonVersion> Versions { get; set; }
 }
 
 public class ApiAddonVersion

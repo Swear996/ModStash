@@ -104,4 +104,4 @@ ModStash was written with heavy help from an AI coding assistant (Claude by Anth
 ## License
 
 MIT – see [LICENSE](LICENSE). Third-party parts: [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
-<!-- ModStash 3.8.8 -->
+<!-- ModStash 3.8.11 -->

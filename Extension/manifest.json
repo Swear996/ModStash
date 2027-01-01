@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ModStash Viewer",
   "version": "1.6.0",
-  "version_name": "1.6.0 (ModStash 3.8.8)",
+  "version_name": "1.6.0 (ModStash 3.8.11)",
   "description": "Shows your installed SPT mods and available updates from ModStash, and gives ModStash the mod pictures you see, cut out of a screenshot of the sp-mod.com tab.",
   "permissions": [
     "storage",

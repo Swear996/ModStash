@@ -1,4 +1,4 @@
-// ModStash 3.8.8
+// ModStash 3.8.11
 using SharpCompress.Archives;
 using SharpCompress.Common;
 using SharpCompress.Readers;
@@ -22,6 +22,22 @@ public static class Installer
 		".md", ".txt", ".pdf", ".url", ".html", ".htm", ".png", ".jpg", ".jpeg", ".gif",
 		".webp"
 	};
+
+	private static readonly HashSet<string> SideExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+	{
+		".ps1", ".bat", ".cmd", ".sh", ".py", ".sha256", ".sha1", ".md5", ".rtf", ".svg", ".docx", ".odt"
+	};
+
+	private static readonly HashSet<string> SideJson = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+	{
+		"files.json", "filelist.json", "file-list.json", "manifest.json", "checksums.json", "hashes.json", "sha256.json", "sha256sums.json", "version.json", "release.json", "build.json", "buildinfo.json", "build-info.json"
+	};
+
+	private static readonly HashSet<string> SettingsExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".json", ".jsonc", ".json5", ".toml", ".yaml", ".yml", ".ini", ".cfg" };
+
+	private static readonly HashSet<string> DataFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "db", "database", "bundles", "locales", "locale", "lang", "languages", "wwwroot", "cache", "node_modules" };
+
+	private const long MaxSettingsSize = 1048576;
 
 	private static readonly string[] DocNames = new string[9] { "readme", "license", "licence", "changelog", "credits", "install", "instructions", "notice", "copying" };
 
@@ -243,6 +259,7 @@ public static class Installer
 		list = list.Select((string f) => f.Substring(prefix.Length)).ToList();
 		List<(string, string)> list2 = new List<(string, string)>();
 		List<string> list3 = new List<string>();
+		List<(string Name, List<string> Files)> sideFolders = new List<(string, List<string>)>();
 		IEnumerable<IGrouping<string, string>> enumerable = list.GroupBy((string f) => Rel.First(f), Rel.Cmp);
 		string text = SafeFolder(modName);
 		foreach (IGrouping<string, string> item4 in enumerable)
@@ -351,6 +368,11 @@ public static class Installer
 			bool flag6 = list4.Contains(DllKind.ClientPlugin);
 			bool flag7 = list4.Contains(DllKind.Patcher);
 			bool flag8 = item4.Any((string f) => Rel.Rest(f).StartsWith("bundles/", StringComparison.OrdinalIgnoreCase) || Rel.Rest(f).StartsWith("db/", StringComparison.OrdinalIgnoreCase));
+			if (list4.Count == 0 && !flag5 && !flag8 && item4.All(IsSideFile) && item4.Any((string f) => !SideJson.Contains(Path.GetFileName(f))))
+			{
+				sideFolders.Add((key, item4.ToList()));
+				continue;
+			}
 			string text4;
 			if (flag5 && !flag6)
 			{
@@ -385,6 +407,21 @@ public static class Installer
 			foreach (string item10 in item4)
 			{
 				list2.Add((Src(item10), Rel.Combine(text4, item10)));
+			}
+		}
+		bool hasRealMod = installPlan.Unknown.Count == 0 && list2.Any(((string src, string dst) t) => InModFolder(t.dst, g));
+		foreach (var side in sideFolders)
+		{
+			if (hasRealMod)
+			{
+				installPlan.Skipped.Add(side.Name + "/ (guides and tools of the author, the mod doesn't need them)");
+				continue;
+			}
+			installPlan.Unknown.Add(side.Name + "/");
+			installPlan.Warnings.Add("Folder \"" + side.Name + "\" doesn't belong to any known area.");
+			foreach (string f in side.Files)
+			{
+				list2.Add((Src(f), f));
 			}
 		}
 		if (list3.Count > 0 && list3.Count == list2.Count)
@@ -441,9 +478,14 @@ public static class Installer
 				{
 					plannedFile.KeepExisting = true;
 				}
+				else if (keepConfigs && managedMod != null && hashSet.Contains(plannedFile.Target) && IsSettingsLike(plannedFile.Target) && ChangedSinceInstall(managedMod, plannedFile.Target, g.Abs(plannedFile.Target)))
+				{
+					plannedFile.KeepExisting = true;
+				}
 			}
 			installPlan.Files.Add(plannedFile);
 		}
+		installPlan.CanSkipUnknown = installPlan.Unknown.Count > 0 && installPlan.Unknown.All((string u) => u.EndsWith("/")) && installPlan.Files.Any((PlannedFile f) => !installPlan.IsUnknown(f.Target) && InModFolder(f.Target, g));
 		List<string> list5 = (from f in installPlan.Files
 			where f.OwnerOfExisting != null
 			select f.OwnerOfExisting).Distinct().ToList();
@@ -534,6 +576,81 @@ public static class Installer
 		return flag;
 	}
 
+	/// <summary>Settings files with any name (e.g. Loader/loader.json), without the mod's own data folders.</summary>
+	public static bool IsSettingsLike(string rel)
+	{
+		rel = Rel.Norm(rel);
+		if (!SettingsExt.Contains(Path.GetExtension(rel)))
+		{
+			return false;
+		}
+		string name = Path.GetFileName(rel);
+		if (name.Equals("package.json", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase) || name.Equals("bundles.json", StringComparison.OrdinalIgnoreCase))
+		{
+			return false;
+		}
+		string[] parts = rel.Split('/');
+		return !parts.Take(parts.Length - 1).Any(DataFolders.Contains);
+	}
+
+	/// <summary>Was this file changed after the mod manager put it there?</summary>
+	public static bool ChangedSinceInstall(ManagedMod mod, string rel, string abs)
+	{
+		try
+		{
+			FileInfo fi = new FileInfo(abs);
+			if (!fi.Exists || fi.Length > MaxSettingsSize)
+			{
+				return false;
+			}
+			string shipped = mod.Shipped?.FirstOrDefault((KeyValuePair<string, string> x) => Rel.Cmp.Equals(x.Key, rel)).Value;
+			if (shipped != null)
+			{
+				return !shipped.Equals(HashOf(abs), StringComparison.OrdinalIgnoreCase);
+			}
+			return fi.LastWriteTime > mod.InstalledAt.AddSeconds(5.0);
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	public static string HashOf(string abs)
+	{
+		using FileStream s = File.OpenRead(abs);
+		return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(s));
+	}
+
+	public static Dictionary<string, string> ShippedHashes(InstallPlan plan)
+	{
+		Dictionary<string, string> d = new Dictionary<string, string>();
+		foreach (PlannedFile f in plan.Files.Where((PlannedFile x) => IsSettingsLike(x.Target)))
+		{
+			try
+			{
+				if (new FileInfo(f.Source).Length <= MaxSettingsSize)
+				{
+					d[f.Target] = HashOf(f.Source);
+				}
+			}
+			catch
+			{
+			}
+		}
+		return d;
+	}
+
+	private static bool InModFolder(string dst, GameInfo g)
+	{
+		return dst.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && (Rel.Under(dst, "BepInEx/plugins") || Rel.Under(dst, "BepInEx/patchers") || Rel.Under(dst, g.ServerModsRel) || Rel.Under(dst, g.ServerPatchersRel));
+	}
+
+	private static bool IsSideFile(string file)
+	{
+		return IsDoc(file) || SideExt.Contains(Path.GetExtension(file)) || SideJson.Contains(Path.GetFileName(file));
+	}
+
 	private static bool IsDoc(string file)
 	{
 		string name = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
@@ -571,6 +688,28 @@ public class InstallPlan
 	public List<string> Warnings = new List<string>();
 
 	public List<string> Unknown = new List<string>();
+
+	/// <summary>The rest of the archive is a normal mod, so it can be installed without the unknown folders.</summary>
+	public bool CanSkipUnknown;
+
+	public bool IsUnknown(string target)
+	{
+		return Unknown.Any((string u) => Rel.Under(target, u.TrimEnd('/')));
+	}
+
+	public void DropUnknown()
+	{
+		if (!CanSkipUnknown)
+		{
+			return;
+		}
+		Files.RemoveAll((PlannedFile f) => IsUnknown(f.Target));
+		Roots.RemoveAll((string r) => IsUnknown(r));
+		Warnings.RemoveAll((string w) => Unknown.Any((string u) => w == "Folder \"" + u.TrimEnd('/') + "\" doesn't belong to any known area."));
+		Skipped.AddRange(Unknown);
+		Unknown.Clear();
+		CanSkipUnknown = false;
+	}
 
 	public string Archive;
 
