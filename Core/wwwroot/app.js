@@ -1,4 +1,4 @@
-// ModStash 3.8.11
+// ModStash 3.8.12
 "use strict";
 const TOKEN = new URLSearchParams(location.search).get("t") || "";
 const $ = (s, el = document) => el.querySelector(s);
@@ -166,7 +166,7 @@ async function loadState() {
     S.updNotified = true;
     if (st.updates) toast(`${st.updates} mod update${st.updates > 1 ? "s" : ""} available – see Installed`, "", () => showTab("installed"));
   }
-  if (st.ready && S.installed && !S.instReloading && st.updates !== S.installed.filter(i => i.update).length) {
+  if (st.ready && S.installed && !S.instReloading && (st.updates !== S.installed.filter(i => i.update).length || (S.listRev !== undefined && st.listRev !== S.listRev))) {
     S.instReloading = true;
     const before = new Set(S.installed.filter(i => i.update).map(i => i.key)), known = S.installed.length > 0;
     loadInstalled().then(() => {
@@ -327,6 +327,7 @@ async function showNewest(seq) {
 }
 
 let browseSeq = 0;
+let browseFailed = false;
 async function loadBrowse(resetPage, newestDone) {
   if (!S.state?.ready) { $("#bGrid").innerHTML = ""; $("#bEmpty").hidden = false; $("#bEmpty").textContent = "Choose your SPT game folder above (with EscapeFromTarkov.exe)."; return; }
   if(resetPage===true)S.browse.page = 1;
@@ -334,12 +335,19 @@ async function loadBrowse(resetPage, newestDone) {
   if(resetPage!==1)$("#bGrid").innerHTML = '<div class="skeleton"></div>'.repeat(6);
   $("#bEmpty").hidden = true;
   status("Loading mods from sp-mod.com …");
+  const slow = resetPage === 1 ? 0 : setTimeout(() => {
+    if (seq !== browseSeq) return;
+    boot(null); $("#bGrid").innerHTML = ""; $("#bEmpty").hidden = false;
+    $("#bEmpty").textContent = "sp-mod.com is not answering yet. Your mods are under Installed and keep working. The list appears here as soon as the site answers.";
+    api("state").then(st => { if (seq === browseSeq && st.siteNote && !$("#bEmpty").hidden) $("#bEmpty").textContent = st.siteNote; }).catch(() => { });
+  }, 10000);
   try {
     if ($("#bFav").checked && !(S.state.settings.favorites || []).length) {
       $("#bGrid").innerHTML = ""; $("#bEmpty").hidden = false; $("#bEmpty").textContent = "No favorites yet – click the heart on a mod."; status("Ready"); return;
     }
     const r = await api("mods?" + browseParams());
     if (seq !== browseSeq) return;
+    browseFailed = false;
     S.browse.lastPage = r.lastPage; S.browse.total = r.total; S.browseAt = Date.now();
     $("#bGrid").innerHTML = r.items.map(m => modCard(m)).join("");
     $("#bEmpty").hidden = r.items.length > 0;
@@ -350,20 +358,36 @@ async function loadBrowse(resetPage, newestDone) {
     $("#bNext").disabled = r.page >= r.lastPage;
     status("Ready");
     if (!r.newestIn && !newestDone && !$("#bFav").checked) showNewest(seq);
-  } catch (e) { if (seq === browseSeq) { if(resetPage!==1)$("#bGrid").innerHTML = ""; fail(e); } }
+  } catch (e) { if (seq === browseSeq) { if (resetPage !== 1) {
+      $("#bGrid").innerHTML = ""; $("#bEmpty").hidden = false;
+      $("#bEmpty").textContent = /blocked this PC/.test(e.message || "") ? e.message : "sp-mod.com does not answer right now. Your installed mods still work. Trying again in 30 seconds …";
+      setTimeout(() => { if (seq === browseSeq) loadBrowse(false); }, 30000);
+    }
+    if (resetPage !== 1 && !browseFailed) { browseFailed = true; fail(e); } } }
+  finally { clearTimeout(slow); }
 }    
 
-async function initBrowseFilters() {
+let filterSeq = 0;
+function initBrowseFilters() {
+  const seq = ++filterSeq;
   const spt = S.state?.sptVersion;
   const sel = $("#bSpt");
   sel.innerHTML = (spt ? `<option value="installed">Your version (SPT ${esc(spt)})</option><option value="major" title="Also mods made only for another SPT ${esc(spt.split(".")[0])} version">SPT ${esc(spt.split(".")[0])} (all versions)</option>` : "") + `<option value="">All SPT Versions</option>`;
   // keep the choice between "your version" and "all of SPT 5"
   try { if (spt && localStorage.getItem("sptmm.spt") === "major") sel.value = "major"; } catch { }
+  // the two lists come from sp-mod.com: nothing waits for them, and they are asked for again if the site does not answer
+  loadSiteFilters(seq, spt);
+}
+async function loadSiteFilters(seq, spt) {
+  const sel = $("#bSpt");
   try {
     const [vers, cats] = await Promise.all([api("spt-versions"), api("categories")]);
+    if (seq !== filterSeq) return;
+    const cat = $("#bCat").value;
     sel.insertAdjacentHTML("beforeend", vers.filter(v => v !== spt).slice(0, 30).map(v => `<option value="${esc(v)}">SPT ${esc(v)}</option>`).join(""));
     $("#bCat").innerHTML = `<option value="0">All Categories</option>` + cats.map(c => `<option value="${c.id}">${esc(c.title)}</option>`).join("");
-  } catch (e) { console.warn(e); }
+    if (cat) $("#bCat").value = cat;
+  } catch (e) { console.warn(e); if (seq === filterSeq) setTimeout(() => { if (seq === filterSeq) loadSiteFilters(seq, spt); }, 30000); }
 }
 
 ["#bSpt", "#bCat", "#bSort", "#bPer", "#bHideInst", "#bFika", "#bFav"].forEach(s => $(s).addEventListener("change", () => loadBrowse(true)));
@@ -610,6 +634,7 @@ async function loadInstalled(mode = "") {
   if (mode === "rescan") status("Scanning installed mods …");
   try {
     const r = await api("installed" + (mode ? "?" + mode + "=1" : ""));
+    S.listRev = r.listRev;
     S.installed = r.items; S.checked = r.checkedUpdates; S.doctor = r.doctor; S.updateError = r.updateError;
     renderToolBar();
     renderInstalled();
@@ -1105,7 +1130,7 @@ $("#btnLaunch").onclick = async () => {
 };
 async function afterGameChange() {
   await loadState();
-  await initBrowseFilters();
+  initBrowseFilters();
   S.recs = null;
   loadBrowse(true);
   setTimeout(async () => { await loadInstalled(); }, 300);
@@ -1304,15 +1329,15 @@ function boot(step, title, sub) {
     boot("game", "Reading your game folder …", "Finding SPT and its version.");
     $("#bGrid").innerHTML = Array.from({ length: 6 }, () => '<div class="skeleton"></div>').join("");
     const st = await loadState();
-    await initBrowseFilters();
+    initBrowseFilters();
     if (!st.ready) { boot(null); $("#bGrid").innerHTML = ""; status("Please choose your game folder first."); $("#bEmpty").hidden = false; $("#bEmpty").textContent = "Choose your SPT game folder above (the folder with EscapeFromTarkov.exe)."; return; }
     boot("installed", "Scanning your installed mods …", "Looking through BepInEx and the server mods, checking for problems and updates. With many mods this can take a little while.");
+    setInterval(() => loadState().catch(() => { }), 4000);
     await loadInstalled();
     boot("browse", "Loading mods from sp-mod.com …", `${S.installed?.filter(i => !i.core).length || 0} installed mods found.`);
     await loadBrowse(true);
     boot(null); status("Ready");
     pollJobs(false);
-    setInterval(() => loadState().catch(() => { }), 4000);
   } catch (e) { boot(null); fail(e); }
 })();
 

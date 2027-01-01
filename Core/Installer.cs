@@ -1,4 +1,4 @@
-// ModStash 3.8.11
+// ModStash 3.8.12
 using SharpCompress.Archives;
 using SharpCompress.Common;
 using SharpCompress.Readers;

@@ -1,4 +1,4 @@
-// ModStash 3.8.11
+// ModStash 3.8.12
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -100,7 +100,7 @@ public class UiServer : IDisposable
 		public string Arg { get; set; }
 	}
 
-	public const string AppVersion = "3.8.11";
+	public const string AppVersion = "3.8.12";
 
 	private readonly HttpListener _http = new HttpListener();
 
@@ -129,6 +129,9 @@ public class UiServer : IDisposable
 	private List<InstalledEntry> _entries = new List<InstalledEntry>();
 
 	private bool _updatesChecked;
+
+	/// <summary>Goes up whenever the list of installed mods was read again.</summary>
+	private int _listRev;
 
 	private DateTime _lastCheck;
 
@@ -193,7 +196,7 @@ public class UiServer : IDisposable
 
 	private readonly Dictionary<string, List<ApiDependency>> _depCache = new Dictionary<string, List<ApiDependency>>();
 
-	private static readonly string[] NotTools = new string[6] { "EscapeFromTarkov.exe", "SPT.Server.exe", "SPT.Server.Linux.exe", "SPT.Launcher.exe", "BsgLauncher.exe", "SPT-Mod-Manager.exe" };
+	private static readonly string[] NotTools = new string[8] { "node.exe", "HideoutBrowser.exe", "EscapeFromTarkov.exe", "SPT.Server.exe", "SPT.Server.Linux.exe", "SPT.Launcher.exe", "BsgLauncher.exe", "SPT-Mod-Manager.exe" };
 
 	private static readonly HttpClient ImgHttp = new HttpClient
 	{
@@ -334,7 +337,7 @@ public class UiServer : IDisposable
 	}
 
 	/// <summary>How often ModStash looks for mod updates by itself.</summary>
-	public static TimeSpan AutoCheckEvery { get; set; } = TimeSpan.FromMinutes(10L);
+	public static TimeSpan AutoCheckEvery { get; set; } = TimeSpan.FromMinutes(60L);
 
 	/// <summary>Asks for updates again while ModStash stays open. Not during the game.</summary>
 	private async Task AutoCheck()
@@ -345,6 +348,11 @@ public class UiServer : IDisposable
 			{
 				await Task.Delay(AutoCheckEvery, _stop.Token);
 				List<InstalledEntry> entries = _entries;
+				if (_mgr != null && !_updatesChecked && _updateError != null && !AnyRunning(GameProcs))
+				{
+					await Rescan(checkUpdates: true);
+					continue;
+				}
 				if (_mgr == null || !_updatesChecked || entries.Count == 0 || AnyRunning(GameProcs))
 				{
 					continue;
@@ -772,7 +780,15 @@ public class UiServer : IDisposable
 				{
 					await Rescan(checkUpdates: true);
 				}
-				else if (QB(req, "rescan") || _entries.Count == 0)
+				else if (!QB(req, "rescan"))
+				{
+					// the first scan is still running
+					while (_entries.Count == 0 && _lock.CurrentCount == 0)
+					{
+						await Task.Delay(150);
+					}
+				}
+				if (!QB(req, "check") && (QB(req, "rescan") || _entries.Count == 0))
 				{
 					await Rescan(checkUpdates: false);
 				}
@@ -1124,6 +1140,8 @@ public class UiServer : IDisposable
 			installedCount = Enumerable.Count(_entries, (InstalledEntry e) => !e.Core),
 			updates = Enumerable.Count(_entries, (InstalledEntry e) => e.Update != null),
 			checkedUpdates = _updatesChecked,
+			listRev = _listRev,
+			siteNote = SiteLimit.Blocked ?? SiteLimit.Waiting,
 			problems = Enumerable.Count(_entries, (InstalledEntry e) => e.Problems.Any((Problem p) => p.Severity == "error")),
 			busy = _jobs.Any((Job j) =>
 			{
@@ -1902,6 +1920,10 @@ public class UiServer : IDisposable
 				_mgr.RemoveEmptyServerModFolders();
 				return _mgr.Scanner.Scan();
 			});
+			if (_entries.Count == 0)
+			{
+				_ = ShowEarly(list);
+			}
 			if (checkUpdates)
 			{
 				try
@@ -2041,6 +2063,7 @@ public class UiServer : IDisposable
 				}
 			}));
 			_entries = list;
+			_listRev++;
 		}
 		finally
 		{
@@ -2048,6 +2071,17 @@ public class UiServer : IDisposable
 			{
 				_lock.Release();
 			}
+		}
+	}
+
+	/// <summary>The site can take minutes to answer. The mods themselves are known by then, so they are shown without waiting for it.</summary>
+	private async Task ShowEarly(List<InstalledEntry> list)
+	{
+		await Task.Delay(2000);
+		if (_entries.Count == 0 && list.Count > 0)
+		{
+			_entries = list;
+			_listRev++;
 		}
 	}
 
@@ -2289,6 +2323,7 @@ public class UiServer : IDisposable
 			version = UiServer.AppVersion,
 			sptVersion = _mgr?.Game.SptVersion,
 			checkedUpdates = _updatesChecked,
+			listRev = _listRev,
 			lastCheck = (_updatesChecked ? new DateTime?(_lastCheck) : ((DateTime?)null)),
 			updateError = _updateError,
 			mods = (from e in _entries.ToList()
@@ -2389,6 +2424,7 @@ public class UiServer : IDisposable
 				};
 			}).ToList(),
 			checkedUpdates = _updatesChecked,
+			listRev = _listRev,
 			lastCheck = (_updatesChecked ? new DateTime?(_lastCheck) : ((DateTime?)null)),
 			doctor = _doctor,
 			updateError = _updateError

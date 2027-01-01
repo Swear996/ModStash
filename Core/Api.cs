@@ -1,4 +1,4 @@
-// ModStash 3.8.11
+// ModStash 3.8.12
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -46,7 +46,7 @@ public class SpModApi
 		{
 			if (!(DateTime.UtcNow < _pauseUntil))
 			{
-				return null;
+				return SiteLimit.Waiting;
 			}
 			return "sp-mod.com asked us to slow down - waiting a moment ...";
 		}
@@ -99,7 +99,17 @@ public class SpModApi
 	private async Task<JsonElement> Get(string path, CancellationToken ct)
 	{
 		Exception last = null;
-		for (int attempt = 0; attempt < 6; attempt++)
+		if (SiteLimit.Kept(path) is string kept)
+		{
+			try
+			{
+				return JsonDocument.Parse(kept).RootElement;
+			}
+			catch
+			{
+			}
+		}
+		for (int attempt = 0; attempt < 3; attempt++)
 		{
 			TimeSpan timeSpan;
 			lock (PauseLock)
@@ -113,12 +123,18 @@ public class SpModApi
 			await Gate.WaitAsync(ct).ConfigureAwait(continueOnCapturedContext: false);
 			try
 			{
+				await SiteLimit.Enter(ct).ConfigureAwait(continueOnCapturedContext: false);
 				using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, Base + path);
 				using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 				cts.CancelAfter(TimeSpan.FromSeconds(40L));
 				using HttpResponseMessage res = await _http.SendAsync(req, cts.Token).ConfigureAwait(continueOnCapturedContext: false);
 				if (res.StatusCode == HttpStatusCode.TooManyRequests)
 				{
+					string blocked = SiteLimit.TooMany(res, await res.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(continueOnCapturedContext: false));
+					if (blocked != null)
+					{
+						throw new ApiException(blocked);
+					}
 					TimeSpan timeSpan2 = RetryAfter(res, attempt);
 					lock (PauseLock)
 					{
@@ -150,8 +166,14 @@ public class SpModApi
 				JsonElement value2;
 				if (rootElement.TryGetProperty("success", out var value) && value.ValueKind == JsonValueKind.False)
 				{
+					// the block can come with any status
+					if (rootElement.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == "RATE_LIMITED")
+					{
+						throw new ApiException(SiteLimit.TooMany(res, json));
+					}
 					throw new ApiException(rootElement.TryGetProperty("message", out value2) ? value2.GetString() : "Error from sp-mod.com");
 				}
+				SiteLimit.Keep(path, json);
 				return rootElement;
 			}
 			catch (ApiException)

@@ -1,4 +1,4 @@
-// ModStash 3.8.11
+// ModStash 3.8.12
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;

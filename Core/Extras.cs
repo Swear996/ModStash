@@ -1,4 +1,4 @@
-// ModStash 3.8.11
+// ModStash 3.8.12
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO.Compression;
